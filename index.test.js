@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+
+import { apply, inject } from './index.js'
+import { BACKEND, homeworkUrl, listeningArgs, runProcess } from './runner.js'
+
+const SAMPLE = 'https://onlineexamh5new.zhihuishu.com/stuExamWeb.html#/webExamList/dohomework/1/student/work/3/4/0'
+
+test('only Zhidao homework links can produce backend arguments', () => {
+  assert.equal(homeworkUrl(SAMPLE), SAMPLE)
+  for (const url of [
+    SAMPLE.replace('https:', 'http:'),
+    SAMPLE.replace('onlineexamh5new.zhihuishu.com', 'onlineexamh5new.zhihuishu.com.example.org'),
+    SAMPLE.replace('https://', 'https://example@'),
+    SAMPLE.replace('dohomework', 'doexamination'),
+    SAMPLE + '\n--submit',
+  ]) {
+    assert.throws(() => homeworkUrl(url), /知到作业/)
+  }
+  const config = { dataDir: tmpdir() }
+  assert.deepEqual(listeningArgs(config, { url: SAMPLE }).argv, [
+    'tool', 'run', '--python', '3.13', '--from', BACKEND, 'zhs', 'listen', '--url', SAMPLE,
+  ])
+  assert.throws(() => listeningArgs(config, { url: SAMPLE, mode: 'submit' }))
+  assert.ok(listeningArgs(config, { url: SAMPLE, mode: 'inspect', export: true }).argv.includes('--inspect'))
+})
+
+test('uses literal argv, preserves UTF-8 and stops when cancelled', async () => {
+  const literal = '测试 ; echo unexpected'
+  const result = await runProcess(process.execPath, ['-e', 'console.log(process.argv[1])', literal])
+  assert.equal(result.exitCode, 0)
+  assert.equal(result.stdout.trim(), literal)
+
+  const controller = new AbortController()
+  const pending = runProcess(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { signal: controller.signal })
+  controller.abort()
+  await assert.rejects(pending, { name: 'AbortError' })
+})
+
+test('publishes session-owned jobs and requires DSH approval for a draft', async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'dsh-zhs-test-'))
+  t.after(() => rm(dataDir, { recursive: true, force: true }))
+  // Node serves as a fake uv, with "tool" as the script and the remaining CLI arguments unchanged.
+  await writeFile(join(dataDir, 'tool'), 'console.log(JSON.stringify(process.argv.slice(2)))')
+
+  const tools = new Map()
+  const jobs = []
+  let approval = 'rejected'
+  const approvalRequests = []
+  const ctx = {
+    tools: { register: definition => tools.set(definition.name, definition) },
+    effect(callback) { callback() },
+    approval: {
+      request(request) {
+        approvalRequests.push(request)
+        return Promise.resolve(approval)
+      },
+    },
+    jobs: {
+      start(spec) {
+        const id = `zhs-listening-${jobs.length}`
+        const chunks = []
+        const hooks = spec.run({
+          id,
+          append: text => chunks.push(text),
+          updateProgress() {},
+        })
+        jobs.push({ spec, chunks, hooks })
+        return id
+      },
+    },
+  }
+  apply(ctx, { dataDir, uvPath: process.execPath })
+  assert.deepEqual(inject, ['tools', 'jobs', 'approval'])
+  const execute = tools.get('zhs_listening_run').execute
+  const exec = { agent: { id: 'test-session' }, callId: 'test-call', signal: new AbortController().signal }
+
+  const preview = await execute({ url: SAMPLE }, exec)
+  assert.equal(preview.jobId, 'zhs-listening-0')
+  assert.equal(jobs[0].spec.owner, 'test-session')
+  assert.equal((await jobs[0].hooks.done).status, 'completed')
+  assert.ok(!JSON.parse(jobs[0].chunks.join('')).includes('--save'))
+  assert.equal(approvalRequests.length, 0)
+
+  assert.deepEqual(await execute({ url: SAMPLE, mode: 'draft' }, exec), { status: 'draft-not-approved' })
+  assert.equal(jobs.length, 1)
+  assert.equal(approvalRequests[0].callId, exec.callId)
+
+  approval = 'allowed-once'
+  const draft = await execute({ url: SAMPLE, mode: 'draft', export: true }, exec)
+  assert.match(draft.exportDirectory, /exports/u)
+  assert.equal((await jobs[1].hooks.done).status, 'completed')
+  const argv = JSON.parse(jobs[1].chunks.join(''))
+  assert.ok(argv.includes('--save'))
+  assert.ok(argv.includes(draft.exportDirectory))
+  assert.ok(!argv.includes('--submit'))
+})

@@ -1,0 +1,5 @@
+- insert:
+    - id: zhs-listening
+      name: dsh-zhs-listening
+      config:
+        timeoutSeconds: 900
