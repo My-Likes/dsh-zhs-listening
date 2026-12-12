@@ -1,7 +1,7 @@
 {
   "name": "dsh-zhs-listening",
-  "version": "0.2.0",
-  "description": "DeepSeek Harness plugin for Zhidao listening homework: inspect, transcribe, preview answers with evidence, save drafts, and verify scores",
+  "version": "0.3.0",
+  "description": "DeepSeek Harness toolkit for Zhihuishu/Zhidao: play videos, do homework, take exams, manage question cache, and answer listening homework with transcribed evidence",
   "type": "module",
   "main": "index.js",
   "exports": {
@@ -10,7 +10,7 @@
     "./package.json": "./package.json"
   },
   "files": ["index.js", "runner.js", "lib", "scripts", "cordis.patch.yml", "README.md", "docs", "LICENSE"],
-  "keywords": ["dsh", "dsh-plugin", "deepseek-harness", "zhihuishu", "listening", "whisper"],
+  "keywords": ["dsh", "dsh-plugin", "deepseek-harness", "zhihuishu", "zhidao", "listening", "whisper"],
   "engines": {
     "node": ">=24.9.0",
     "dsh": ">=0.2.2-rc.5 <0.3.0"
@@ -21,7 +21,7 @@
     }
   },
   "scripts": {
-    "test": "node --test index.test.js lib/lib.test.js"
+    "test": "node --test index.test.js lib/lib.test.js lib/tasks.test.js"
   },
   "license": "MIT",
   "repository": {

@@ -1,8 +1,8 @@
-# DSH 知到听力练习插件
+# DSH 知到工具箱
 
-在 DeepSeek Harness 里读取你指定的知到作业，转写听力音频，逐题给出**带原文依据**的答案，并把有把握的选项写入草稿。插件调用 [My-Likes/zhs](https://github.com/My-Likes/zhs/tree/feat/listening-practice) 完成后端交互。
+在 DeepSeek Harness 里操作智慧树/知到：刷课、做作业、考试、管理题库缓存，以及把听力作业的音频转写成**带原文依据**的答案。插件把 [My-Likes/zhs](https://github.com/My-Likes/zhs/tree/feat/listening-practice) 的后端能力包装成 DSH 工具。
 
-除了「做题」，这个插件还解决了两件实战中真正卡住人的事：
+除了「刷」和「答」，这个插件还解决了两件实战中真正卡住人的事：
 
 - **转写不可用时能兜底**：云端语音接口被限流时，用本地 faster-whisper 继续工作。
 - **答案对错能闭环**：平台没有「提交前看答案」的接口，但会逐题判分。插件读取判分结果，定位错题，配合重做额度用排除法收敛到满分。
@@ -82,15 +82,47 @@ model = "gpt-4o-mini"
 
 > 核对这份作业的判分，告诉我哪几题错了。链接是……
 
+除了听力作业，刷课、作业、考试、数据获取也都能用自然语言驱动：
+
+> 看看我这个账号有哪些课，有哪些待办作业
+
+> 帮我把这门课的视频刷完，1.5 倍速
+
+> 这门课的作业帮我做一下，先不要提交
+
+> 导出这门课的题库缓存
+
+### 工具清单
+
 | 工具 | 功能 |
 | --- | --- |
-| `zhs_listening_status` | 查看运行目录、uv、配置、登录文件和本地转写环境 |
-| `zhs_listening_run` | `inspect` 读取附件，`preview` 解析答案，`draft` 经确认后暂存 |
-| `zhs_listening_check` | 读取平台逐题判分，输出得分、错题号和重做建议 |
-| `zhs_listening_transcribe` | 用本地 faster-whisper 转写音频（云端不可用时兜底） |
+| `zhs_listening_status` | 环境与登录自检 |
+| `zhs_play` | 刷视频（知到 / Hike / AI 课程） |
+| `zhs_homework` | 自动做作业 |
+| `zhs_exam` | 课程考试 |
+| `zhs_fetch` | 拉课程和作业列表 |
+| `zhs_cache` | 题库缓存导入导出 |
+| `zhs_listening_run` | 听力作业读题 / 预览 / 暂存草稿 |
+| `zhs_listening_check` | 读逐题判分，定位错题 |
+| `zhs_listening_transcribe` | 本地 Whisper 兜底转写 |
 | `job_output`、`job_list`、`job_kill` | 读取、列出或停止后台任务 |
 
+完整参数和权限说明见 [docs/tools.md](docs/tools.md)。
+
+### 什么操作会改动平台数据
+
+只有三处，而且都需要审批：
+
+| 操作 | 触发条件 |
+| --- | --- |
+| 作业提交与重做 | `zhs_homework` 传 `allowSubmit: true` |
+| 交卷 | `zhs_exam` 传 `allowSubmit: true`（**不可撤销**） |
+| 写入草稿 | `zhs_listening_run` 传 `mode: "draft"` |
+
+其余工具都是只读或本地操作。`zhs_play` 会上报学习进度，但不改分数。
+
 默认模式是 `preview`。用 `export: true` 可把音频和 `questions.json` 写入导出目录。单独的问题音频读取失败或模型找不到依据时，对应题目会标明原因。核对草稿后可在知到页面手动提交。
+
 
 ## 三个实战结论
 

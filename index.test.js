@@ -85,7 +85,8 @@ test('publishes session-owned jobs and requires DSH approval for a draft', async
   assert.ok(!JSON.parse(jobs[0].chunks.join('')).includes('--save'))
   assert.equal(approvalRequests.length, 0)
 
-  assert.deepEqual(await execute({ url: SAMPLE, mode: 'draft' }, exec), { status: 'draft-not-approved' })
+  const rejected = await execute({ url: SAMPLE, mode: 'draft' }, exec)
+  assert.equal(rejected.status, 'not-approved')
   assert.equal(jobs.length, 1)
   assert.equal(approvalRequests[0].callId, exec.callId)
 
