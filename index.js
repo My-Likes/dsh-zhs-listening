@@ -1,3 +1,5 @@
+import { join } from 'node:path'
+
 import { backendArgs, listeningArgs, readConfig, runListening, runProcess, status } from './runner.js'
 import { buildRedoPlan, remainingCandidates } from './lib/grade.js'
 import { parseAnswer, verifyAnswer } from './lib/answer.js'
@@ -17,6 +19,7 @@ export const inject = ['tools', 'jobs', 'approval']
 
 const TOOL = {
   status: 'zhs_listening_status',
+  login: 'zhs_login',
   run: 'zhs_listening_run',
   check: 'zhs_listening_check',
   transcribe: 'zhs_listening_transcribe',
@@ -68,8 +71,12 @@ export function apply(ctx, rawConfig = {}) {
         const controller = new AbortController()
         running = controller
         job.updateProgress('正在准备知到任务')
+        // 后端的答题进度主要走 stderr（loguru 控制台），必须一并接出来，
+        // 否则宿主只能看到 stdout 的空行，表现为「看不到答题情况」。
         const done = runListening(config, { argv }, controller.signal, chunk => {
           job.append(chunk, { channel: 'stdout' })
+        }, chunk => {
+          job.append(chunk, { channel: 'stderr' })
         }).catch(error => {
           if (controller.signal.aborted) return { status: 'killed', detail: '已取消知到任务。' }
           if (error.name === 'TimeoutError') return { status: 'failed', detail: '知到任务运行超时。' }
@@ -93,6 +100,22 @@ export function apply(ctx, rawConfig = {}) {
     output,
     async execute() {
       return { ...(await status(config)), busy: Boolean(running) }
+    },
+  })
+
+  ctx.tools.register({
+    name: TOOL.login,
+    description: '扫码登录知到。生成二维码图片并返回可打开的路径，然后用知到 APP 扫码确认。登录态通常十几小时有效，过期后重新调用本工具即可。',
+    parameters: {
+      type: 'object',
+      properties: {
+        timeoutSeconds: { type: 'integer', description: '等待扫码的秒数，默认 180' },
+      },
+      additionalProperties: false,
+    },
+    output,
+    async execute(args) {
+      return runLogin(config, { timeoutSeconds: args.timeoutSeconds ?? 180 })
     },
   })
 
@@ -320,6 +343,66 @@ export function apply(ctx, rawConfig = {}) {
       })
     },
   })
+}
+
+/** 跑扫码登录脚本，逐行读 JSON 事件，把二维码路径和进度返回给宿主。 */
+async function runLogin(config, { timeoutSeconds }) {
+  const script = new URL('./scripts/login_qr.py', import.meta.url).pathname
+  const local = script.replace(/^\/(?=[A-Za-z]:)/u, '')
+  const imagePath = join(config.dataDir, 'login-qr.png')
+  const argv = [
+    'run', '--python', '3.13', '--no-project',
+    '--with', 'httpx', '--with', 'pydantic', '--with', 'typer', '--with', 'loguru',
+    '--with', 'pycryptodome', '--with', 'tomli-w', '--with', 'beautifulsoup4', '--with', 'lxml',
+    '--with', 'pillow', '--with', 'qrcode',
+    'python', local, '--image-path', imagePath, '--timeout', String(timeoutSeconds),
+  ]
+
+  const events = []
+  const result = await runProcess(config.uvPath, argv, {
+    cwd: config.dataDir,
+    signal: AbortSignal.timeout((timeoutSeconds + 60) * 1000),
+    onOutput(chunk) {
+      for (const line of String(chunk).split(/\r?\n/u)) {
+        const text = line.trim()
+        if (!text.startsWith('{')) continue
+        try {
+          events.push(JSON.parse(text))
+        } catch {
+          // 忽略非 JSON 行
+        }
+      }
+    },
+  })
+
+  const last = events[events.length - 1] ?? {}
+  const qrEvent = events.find(e => e.event === 'qr')
+  const base = {
+    qrImagePath: qrEvent?.path ?? imagePath,
+    events,
+  }
+
+  if (last.event === 'ok') {
+    return { status: 'ok', detail: '登录成功，cookie 已保存。', ...base }
+  }
+  if (last.event === 'scanned') {
+    return { status: 'timeout', detail: '已扫码但未确认，请重新扫码。', ...base }
+  }
+  if (last.event === 'expired') {
+    return { status: 'expired', detail: '二维码已过期，请重新调用本工具。', ...base }
+  }
+  if (last.event === 'timeout') {
+    return { status: 'timeout', detail: `等待扫码超过 ${timeoutSeconds} 秒。`, ...base }
+  }
+  if (last.event === 'error') {
+    return { status: 'error', detail: last.detail ?? '登录失败。', ...base }
+  }
+  return {
+    status: 'error',
+    detail: '登录脚本未返回结果，请检查运行目录和依赖。',
+    stderr: result.stderr.slice(-600),
+    ...base,
+  }
 }
 
 /** 跑判分核对脚本，整理成重做计划。 */

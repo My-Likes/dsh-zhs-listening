@@ -1,12 +1,13 @@
 # 工具参考
 
-插件把 zhs 后端的 8 个命令包装成 DSH 工具，加上听力作业专用的扩展能力，一共 **9 个工具**。
+插件把 zhs 后端的命令包装成 DSH 工具，加上听力作业专用的扩展能力，一共 **10 个工具**。
 
 ## 工具清单
 
 | 工具 | 对应后端 | 写平台数据 | 需要审批 | 说明 |
 | --- | --- | --- | --- | --- |
 | `zhs_listening_status` | — | 否 | 否 | 环境与登录自检 |
+| `zhs_login` | `login` | 否 | 否 | 扫码登录，二维码显示在对话里 |
 | `zhs_play` | `play` | 上报进度 | 否 | 刷视频 |
 | `zhs_homework` | `homework` | 视参数 | 视参数 | 自动做作业 |
 | `zhs_exam` | `exam` | 视参数 | 视参数 | 课程考试 |
@@ -33,6 +34,38 @@
 审批被拒时统一返回 `{ status: "not-approved" }`，不会启动任务。
 
 ## 参数参考
+
+### zhs_login
+
+扫码登录。
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `timeoutSeconds` | `integer` | 等待扫码的秒数，默认 180 |
+
+返回二维码图片路径和事件流：
+
+```
+zhs_login()
+→ {
+    status: "ok",
+    qrImagePath: "C:/Users/xxx/.dsh/zhs-listening/login-qr.png",
+    events: [
+      { event: "qr", path: "..." },
+      { event: "scanned" },
+      { event: "ok" }
+    ]
+  }
+```
+
+状态含义：
+
+| status | 含义 |
+| --- | --- |
+| `ok` | 登录成功，cookie 已保存 |
+| `expired` | 二维码过期，重新调用即可 |
+| `timeout` | 等待超时，或已扫码但未确认 |
+| `error` | 登录失败，`detail` 里有原因 |
 
 ### zhs_play
 
@@ -195,12 +228,48 @@ zhs_listening_check({
 
 ## 后台任务
 
-除 `status`、`check`、`transcribe` 外，其余工具都返回 `jobId`，用 DSH 内置工具管理：
+除 `status`、`login`、`check`、`transcribe` 外，其余工具都返回 `jobId`，用 DSH 内置工具管理：
 
 | 工具 | 作用 |
 | --- | --- |
-| `job_output({ jobId })` | 读进度（`wait: true` 可阻塞等待） |
+| `job_output({ jobId })` | 读进度（`wait: true` 可阻塞等待完成） |
 | `job_list()` | 列出所有后台任务 |
 | `job_kill({ jobId })` | 取消 |
+
+### 为什么看不到答题过程
+
+`zhs_play`、`zhs_homework`、`zhs_exam` 跑起来是后台任务，**不会主动把进度刷到对话里**。这是设计如此，避免长任务把对话刷满。
+
+任务启动后返回 `jobId`，用它去读：
+
+```
+zhs_play({ url: "..." })
+→ { status: "started", jobId: "zhs-play-1" }
+
+job_output({ jobId: "zhs-play-1" })
+```
+
+输出形如：
+
+```
+[知到] 新课程: 英语交流视听说
+  章节: Access to success
+    课时: Opening-up
+      跳过(已完成): Opening-up
+    课时: Listening to the World
+      跳过(已完成): Listening to the World
+```
+
+想等任务跑完再一次性看结果：
+
+```
+job_output({ jobId: "zhs-play-1", wait: true })
+```
+
+### 输出通道
+
+后端把答题、刷课的详细进度写在 **stderr**（loguru 控制台），把结构化结果写在 stdout。插件两个通道都接到了 `job_output`，所以不会漏信息。
+
+早于 0.3.1 的版本只接了 stdout，表现为任务跑完了却「看不到答题情况」。升级后即可看到。
 
 同一时刻只允许一个知到任务在跑，重复启动会直接报错。

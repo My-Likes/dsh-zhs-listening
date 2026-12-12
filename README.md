@@ -11,6 +11,7 @@
 
 | 能力 | 工具 | 说明 |
 | --- | --- | --- |
+| 登录 | `zhs_login` | 扫码登录，二维码直接显示在对话里 |
 | 刷课 | `zhs_play` | 知到 / Hike / AI 课程，支持倍速、时长限制、选学资源 |
 | 做作业 | `zhs_homework` | 自动答题，可按阈值重做 |
 | 考试 | `zhs_exam` | 课程考试，默认不交卷 |
@@ -35,6 +36,16 @@ npx -y @deepseek-ai/dsh@0.2.2-rc.5 plugin --profile web add github:My-Likes/dsh-
 
 ### 2. 登录
 
+在 DSH 里直接调用 `zhs_login`：
+
+```
+zhs_login()
+```
+
+它会生成二维码并返回图片路径，用知到 APP 扫码确认即可。整个流程都在对话里完成，不需要打开终端。
+
+也可以手动在终端登录：
+
 ```powershell
 $ZhsDir = Join-Path $(if ($env:DSH_HOME) { $env:DSH_HOME } else { Join-Path $HOME ".dsh" }) "zhs-listening"
 New-Item -ItemType Directory -Force $ZhsDir | Out-Null
@@ -54,9 +65,7 @@ uv tool run --python 3.13 --from "$zhs_package" zhs init
 uv tool run --python 3.13 --from "$zhs_package" zhs login --show-in-terminal
 ```
 
-用知到 APP 扫终端里的二维码。
-
-> **登录态通常只有十几小时。** 过期后任何工具都会报 `CAS SSO 认证失败`，重新扫码即可。
+> **登录态通常只有十几小时。** 过期后任何工具都会报 `CAS SSO 认证失败`，重新调用 `zhs_login` 即可。
 
 ### 3. 配置 AI
 
@@ -219,9 +228,31 @@ zhs_listening_transcribe({ files: ["C:/path/audio-01.mp3"] })
 
 ## 常见问题
 
+**登录时看不到二维码**
+
+zhs 后端是纯命令行工具，本身不会弹窗。用 `zhs_login` 工具登录，二维码会保存成图片并返回路径，直接看图片即可。
+
+如果你在终端里手动跑 `zhs login`，要加 `--show-in-terminal` 才会把二维码打印到终端；否则只保存图片，需要自己打开。
+
+**看不到答题过程**
+
+`zhs_play`、`zhs_homework`、`zhs_exam` 都是后台任务，进度不会主动刷到对话里。任务启动后返回 `jobId`，用 `job_output({ jobId })` 读取：
+
+```
+zhs_play({ url: "..." })
+→ { status: "started", jobId: "zhs-play-1" }
+
+job_output({ jobId: "zhs-play-1" })
+→ 逐行输出当前在刷哪个课时、跳过哪些已完成
+```
+
+想等它跑完再一次性看结果，用 `job_output({ jobId, wait: true })`。
+
+后端的进度日志走 stderr，插件已经把它接到 `job_output` 的 stderr 通道，所以答题、刷课的细节都能看到。
+
 **报 `CAS SSO 认证失败`**
 
-登录态过期，重新跑 `zhs login`。
+登录态过期，重新调用 `zhs_login`。
 
 **报 `Permission denied: .../.zhs/logs/zhs_*.log`**
 

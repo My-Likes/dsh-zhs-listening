@@ -109,7 +109,7 @@ function terminate(child) {
   child.once('close', () => clearTimeout(deadline))
 }
 
-export function runProcess(executable, argv, { cwd, signal, onOutput } = {}) {
+export function runProcess(executable, argv, { cwd, signal, onOutput, onStderr } = {}) {
   return new Promise((resolveResult, reject) => {
     signal?.throwIfAborted()
     const child = spawn(executable, argv, {
@@ -131,6 +131,7 @@ export function runProcess(executable, argv, { cwd, signal, onOutput } = {}) {
     })
     child.stderr.setEncoding('utf8').on('data', chunk => {
       stderr = (stderr + chunk).slice(-5000)
+      onStderr?.(chunk)
     })
     child.once('error', error => {
       signal?.removeEventListener('abort', abort)
@@ -148,10 +149,15 @@ export function runProcess(executable, argv, { cwd, signal, onOutput } = {}) {
   })
 }
 
-export async function runListening(config, request, signal, onOutput) {
+export async function runListening(config, request, signal, onOutput, onStderr) {
   const combined = AbortSignal.any([signal, AbortSignal.timeout(config.timeoutSeconds * 1000)])
   await mkdir(config.dataDir, { recursive: true, mode: 0o700 })
-  const result = await runProcess(config.uvPath, request.argv, { cwd: config.dataDir, signal: combined, onOutput })
+  const result = await runProcess(config.uvPath, request.argv, {
+    cwd: config.dataDir,
+    signal: combined,
+    onOutput,
+    onStderr,
+  })
   if (result.exitCode === 0) return { status: 'completed', exitCode: 0 }
   return {
     status: 'failed',
