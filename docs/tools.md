@@ -1,20 +1,20 @@
-# 全部工具一览
+# 工具参考
 
-插件把 zhs 后端的 8 个命令包装成 DSH 工具，加上听力作业专用的扩展能力，一共 9 个工具。
+插件把 zhs 后端的 8 个命令包装成 DSH 工具，加上听力作业专用的扩展能力，一共 **9 个工具**。
 
 ## 工具清单
 
-| 工具 | 对应后端 | 写平台数据 | 说明 |
-| --- | --- | --- | --- |
-| `zhs_listening_status` | — | 否 | 环境与登录自检 |
-| `zhs_play` | `play` | 是（上报进度） | 刷视频 |
-| `zhs_homework` | `homework` | 视参数 | 自动做作业 |
-| `zhs_exam` | `exam` | 视参数 | 课程考试 |
-| `zhs_fetch` | `fetch` | 否 | 拉课程/作业列表 |
-| `zhs_cache` | `cache` | 否 | 题库缓存导入导出 |
-| `zhs_listening_run` | `listen` | 仅 draft 模式 | 听力作业读题/预览/暂存 |
-| `zhs_listening_check` | — | 否 | 读逐题判分 |
-| `zhs_listening_transcribe` | — | 否 | 本地 Whisper 兜底转写 |
+| 工具 | 对应后端 | 写平台数据 | 需要审批 | 说明 |
+| --- | --- | --- | --- | --- |
+| `zhs_listening_status` | — | 否 | 否 | 环境与登录自检 |
+| `zhs_play` | `play` | 上报进度 | 否 | 刷视频 |
+| `zhs_homework` | `homework` | 视参数 | 视参数 | 自动做作业 |
+| `zhs_exam` | `exam` | 视参数 | 视参数 | 课程考试 |
+| `zhs_fetch` | `fetch` | 否 | 否 | 拉课程 / 作业列表 |
+| `zhs_cache` | `cache` | 否 | 否 | 题库缓存导入导出 |
+| `zhs_listening_run` | `listen` | 仅 draft | 仅 draft | 听力作业读题 / 预览 / 暂存 |
+| `zhs_listening_check` | — | 否 | 否 | 读逐题判分 |
+| `zhs_listening_transcribe` | — | 否 | 否 | 本地 Whisper 兜底转写 |
 
 ## 权限边界
 
@@ -22,76 +22,165 @@
 
 | 操作 | 触发条件 | 为什么需要审批 |
 | --- | --- | --- |
-| `zhs_homework` 提交 | `allowSubmit: true` | 会按阈值重做并提交作业 |
-| `zhs_exam` 交卷 | `allowSubmit: true` | 交卷不可撤销 |
-| `zhs_listening_run` 暂存 | `mode: "draft"` | 会写入作业草稿 |
+| 作业提交与重做 | `zhs_homework` 的 `allowSubmit: true` | 会按阈值反复重做并提交 |
+| 交卷 | `zhs_exam` 的 `allowSubmit: true` | 交卷不可撤销 |
+| 写草稿 | `zhs_listening_run` 的 `mode: "draft"` | 会写入作业草稿 |
 
-`zhs_play` 会上报学习进度，但不改变分数，按正常任务处理。
+`zhs_play` 会上报学习进度但不改分数，按普通任务处理。
 
-其余工具（`fetch`、`cache`、`check`、`transcribe`、`status`）都是只读或本地操作，不需要审批。
+其余工具（`fetch`、`cache`、`check`、`transcribe`、`status`）都是只读或本地操作，不弹审批。
 
-## 典型用法
+审批被拒时统一返回 `{ status: "not-approved" }`，不会启动任务。
 
-### 先看有什么课、有什么待办
+## 参数参考
 
-```
-zhs_fetch({ type: "all" })
-```
+### zhs_play
 
-### 刷课
+刷课程视频。
 
-```
-zhs_play({ url: "https://studyh5.zhihuishu.com/videoStudy.html#/studyVideo?recruitAndCourseId=..." })
-```
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `courses` | `integer[]` | 课程 ID 列表 |
+| `url` | `string` | 课程页链接，自动解析课程 ID |
+| `type` | `zhidao` \| `hike` \| `ai` \| `auto` | 课程类型，默认 auto |
+| `aiCourse` | `integer` | AI 课程 courseId |
+| `aiClass` | `integer` | AI 课程 classId |
+| `speed` | `number` | 播放倍速，1 到 2 |
+| `limit` | `integer` | 每门课程时间限制（分钟，0 不限） |
+| `learnOptional` | `boolean` | AI 课程是否学选学资源 |
+| `proxy` | `string` | 代理地址 |
 
-或按课程 ID：
-
-```
-zhs_play({ courses: [1000009084], speed: 1.5 })
-```
+三种指定课程的方式任选其一：`courses`、`url`、或 `aiCourse` + `aiClass`。
 
 `limit` 按**视频时长**累计，不是墙上时间。1.5 倍速跑 30 分钟只算 30 分钟视频。
 
-### 做作业（只答不提交）
+```
+zhs_play({ url: "https://studyh5.zhihuishu.com/videoStudy.html#/studyVideo?recruitAndCourseId=..." })
+zhs_play({ courses: [1000009084], speed: 1.5 })
+```
+
+### zhs_homework
+
+自动做作业。
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `courses` | `integer[]` | 课程 ID 列表 |
+| `url` | `string` | 作业链接，自动解析 |
+| `type` | `zhidao` \| `ai` \| `auto` | 课程类型 |
+| `aiCourse` / `aiClass` | `integer` | AI 课程标识 |
+| `noAi` | `boolean` | 不用 AI 模型（随机作答） |
+| `noQuestionBank` | `boolean` | 不查题库 |
+| `threshold` | `integer` | 满分阈值百分比 0-100 |
+| `maxSubmit` | `integer` | 最大提交次数 |
+| `allowSubmit` | `boolean` | 允许提交与重做（**需审批**） |
+| `proxy` | `string` | 代理地址 |
 
 ```
 zhs_homework({ url: "https://onlineexamh5new.zhihuishu.com/stuExamWeb.html#/webExamList/dohomework/..." })
 ```
 
-加 `allowSubmit: true` 才会按阈值重做并提交，此时会弹审批。
+默认只答不提交。加 `allowSubmit: true` 才会按阈值重做并提交。
 
-### 考试（默认不交卷）
+### zhs_exam
+
+课程考试。
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `courses` | `integer[]` | 课程 ID 列表 |
+| `url` | `string` | 考试链接，自动解析 |
+| `type` | `zhidao` \| `ai` \| `auto` | 课程类型 |
+| `aiCourse` / `aiClass` | `integer` | AI 课程标识 |
+| `noQuestionBank` | `boolean` | 不查题库 |
+| `allowSubmit` | `boolean` | 答题后交卷（**需审批，不可撤销**） |
+| `proxy` | `string` | 代理地址 |
+
+**默认不交卷。** 确认答案无误后再加 `allowSubmit: true`。
+
+### zhs_fetch
+
+拉课程和作业列表，用于先摸清账号里有什么。
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `type` | `all` \| `course` \| `homework` | 数据类型，默认 all |
+| `proxy` | `string` | 代理地址 |
+
+输出示例：
 
 ```
-zhs_exam({ courses: [1000009084] })
+[知到] 1 门课程
+  英语交流视听说 (courseId=1000009084)
+[Hike] 0 门课程
+[AI] 0 门课程
 ```
 
-确认答案无误后再加 `allowSubmit: true`。**交卷不可撤销。**
+### zhs_cache
 
-### 题库缓存
+题库缓存管理。
 
-把做过的题导出，换设备时导入，避免重复请求模型：
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `action` | `export` \| `import` | 操作类型 |
+| `course` | `integer` | export 时的课程 ID |
+| `type` | `zhidao` \| `ai` \| `auto` | export 时的课程类型 |
+| `output` | `string` | export 的输出目录 |
+| `files` | `string[]` | import 的 JSON 文件路径 |
 
 ```
 zhs_cache({ action: "export", course: 1000009084, output: "D:/cache" })
 zhs_cache({ action: "import", files: ["D:/cache/1000009084.json"] })
 ```
 
-## 听力作业专用流程
+做过的题导出后换设备导入，可以省掉重复的模型请求。
 
-这部分是本插件相对后端 CLI 的增量，详见 [workflow.md](./workflow.md)。
+### zhs_listening_run
 
-| 阶段 | 工具 |
-| --- | --- |
-| 读题 | `zhs_listening_run({ mode: "inspect", export: true })` |
-| 转写预览 | `zhs_listening_run({ mode: "preview" })` |
-| 云端转写不可用 | `zhs_listening_transcribe({ files: [...] })` |
-| 存草稿 | `zhs_listening_run({ mode: "draft" })` |
-| 核对判分 | `zhs_listening_check({ url, tried })` |
+听力作业读题、预览、暂存。
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `url` | `string` | 知到作业答题页链接（必填） |
+| `mode` | `inspect` \| `preview` \| `draft` | 默认 preview |
+| `export` | `boolean` | 导出 questions.json 和音频 |
+
+- `inspect` 只读题目和附件，不调模型
+- `preview` 转写并给出答案依据，不写平台
+- `draft` 把有依据的答案写入草稿（**需审批**）
+
+### zhs_listening_check
+
+读平台逐题判分。
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `url` | `string` | 作业答题页链接 |
+| `tried` | `object` | `{ 题号: ["已试过的选项内容"] }` |
+
+返回得分、错题号、剩余重做次数，以及排除法算出的剩余候选：
+
+```
+zhs_listening_check({
+  url: "...",
+  tried: { "2.1": ["About 70 percent", "About 79 percent", "About 57 percent"] }
+})
+```
+
+### zhs_listening_transcribe
+
+本地 Whisper 转写。
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `files` | `string[]` | 本机音频绝对路径 |
+| `model` | `string` | whisper 模型，默认用配置里的 asrModel |
+
+会自动先把音频转成 16kHz 单声道 WAV 再识别。
 
 ## 参数校验
 
-所有参数在 `lib/tasks.js` 里集中校验，不会把用户输入直接拼进 argv：
+所有参数在 `lib/tasks.js` 集中校验：
 
 | 参数 | 规则 |
 | --- | --- |
@@ -102,13 +191,16 @@ zhs_cache({ action: "import", files: ["D:/cache/1000009084.json"] })
 | `url` | 必须是 http(s) 链接，拒绝换行和制表符 |
 | `type` | 必须在允许的枚举内 |
 
-命令一律用 argv 数组传递，不经过 shell，所以 `;`、`|`、反引号都不会被解释。
+命令一律用 argv 数组传给子进程，不经过 shell，所以 `;`、`|`、反引号都不会被解释。
 
 ## 后台任务
 
 除 `status`、`check`、`transcribe` 外，其余工具都返回 `jobId`，用 DSH 内置工具管理：
 
-- `job_output({ jobId })` 读进度
-- `job_kill({ jobId })` 取消
+| 工具 | 作用 |
+| --- | --- |
+| `job_output({ jobId })` | 读进度（`wait: true` 可阻塞等待） |
+| `job_list()` | 列出所有后台任务 |
+| `job_kill({ jobId })` | 取消 |
 
 同一时刻只允许一个知到任务在跑，重复启动会直接报错。

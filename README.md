@@ -1,31 +1,42 @@
 # DSH 知到工具箱
 
-在 DeepSeek Harness 里操作智慧树/知到：刷课、做作业、考试、管理题库缓存，以及把听力作业的音频转写成**带原文依据**的答案。插件把 [My-Likes/zhs](https://github.com/My-Likes/zhs/tree/feat/listening-practice) 的后端能力包装成 DSH 工具。
+在 DeepSeek Harness 里操作智慧树 / 知到：**刷课、做作业、考试、管理题库缓存**，以及把听力作业的音频转写成**带原文依据**的答案。
 
-除了「刷」和「答」，这个插件还解决了两件实战中真正卡住人的事：
+插件把 [My-Likes/zhs](https://github.com/My-Likes/zhs/tree/feat/listening-practice) 的后端能力包装成 DSH 工具，并补上了两件实战中真正卡住人的事：
 
-- **转写不可用时能兜底**：云端语音接口被限流时，用本地 faster-whisper 继续工作。
-- **答案对错能闭环**：平台没有「提交前看答案」的接口，但会逐题判分。插件读取判分结果，定位错题，配合重做额度用排除法收敛到满分。
+- **转写不可用时能兜底** —— 云端语音接口被限流时，自动切到本地 faster-whisper。
+- **答案对错能闭环** —— 平台没有「提交前看答案」的接口，但会逐题判分。插件读判分、定位错题、用排除法收敛到满分。
 
-## 安装
+## 功能一览
 
-环境需要 Node.js 24.9+、Git 和 uv。DSH Web 版可用以下命令安装，安装后重启原来的 DSH 服务。
+| 能力 | 工具 | 说明 |
+| --- | --- | --- |
+| 刷课 | `zhs_play` | 知到 / Hike / AI 课程，支持倍速、时长限制、选学资源 |
+| 做作业 | `zhs_homework` | 自动答题，可按阈值重做 |
+| 考试 | `zhs_exam` | 课程考试，默认不交卷 |
+| 看数据 | `zhs_fetch` | 拉课程列表、作业列表 |
+| 题库缓存 | `zhs_cache` | 导出 / 导入，换设备不用重跑模型 |
+| 听力作业 | `zhs_listening_run` | 读题、转写、预览答案、暂存草稿 |
+| 判分核对 | `zhs_listening_check` | 读逐题得分，列出错题和剩余候选 |
+| 本地转写 | `zhs_listening_transcribe` | 云端不可用时的兜底 |
+| 环境自检 | `zhs_listening_status` | 检查 uv、配置、登录态 |
+
+## 快速开始
+
+### 1. 安装
+
+需要 Node.js 24.9+、Git、uv。
 
 ```sh
 npx -y @deepseek-ai/dsh@0.2.2-rc.5 plugin --profile web add github:My-Likes/dsh-zhs-listening
 ```
 
-已用其他 DSH profile 时，把 `web` 换成你的 profile 名。如果 DSH 跑在服务器上，uv 和下面的登录步骤也要在服务器上执行，并使用运行 DSH 的同一个用户。
+已用其他 profile 时把 `web` 换成你的 profile 名。装完重启原来的 DSH 服务。
 
-## 首次登录
-
-在 DSH 对话里运行 `zhs_listening_status` 可以确认运行目录。默认目录是 DSH 主目录下的 `zhs-listening`。在这个目录初始化配置，再用知到 APP 扫描终端上的二维码。
-
-Windows PowerShell
+### 2. 登录
 
 ```powershell
-$DshDir = $(if ($env:DSH_HOME) { $env:DSH_HOME } else { Join-Path $HOME ".dsh" })
-$ZhsDir = Join-Path $DshDir "zhs-listening"
+$ZhsDir = Join-Path $(if ($env:DSH_HOME) { $env:DSH_HOME } else { Join-Path $HOME ".dsh" }) "zhs-listening"
 New-Item -ItemType Directory -Force $ZhsDir | Out-Null
 Set-Location $ZhsDir
 $Zhs = "git+https://github.com/My-Likes/zhs.git@7a8cb121ee2eaf73dce72afef2a0751296a57a7c"
@@ -33,22 +44,23 @@ uv tool run --python 3.13 --from $Zhs zhs init
 uv tool run --python 3.13 --from $Zhs zhs login --show-in-terminal
 ```
 
-Linux 或 macOS
+Linux / macOS 用 `sh` 版本：
 
 ```sh
 zhs_dir="${DSH_HOME:-$HOME/.dsh}/zhs-listening"
-mkdir -p "$zhs_dir"
-cd "$zhs_dir"
+mkdir -p "$zhs_dir" && cd "$zhs_dir"
 zhs_package='git+https://github.com/My-Likes/zhs.git@7a8cb121ee2eaf73dce72afef2a0751296a57a7c'
 uv tool run --python 3.13 --from "$zhs_package" zhs init
 uv tool run --python 3.13 --from "$zhs_package" zhs login --show-in-terminal
 ```
 
-登录态通常只有十几小时，过期后 `zhs_listening_run` 会报 `CAS SSO 认证失败`，重新扫码即可。
+用知到 APP 扫终端里的二维码。
 
-## 配置 AI
+> **登录态通常只有十几小时。** 过期后任何工具都会报 `CAS SSO 认证失败`，重新扫码即可。
 
-在运行目录的 `.zhs/config.toml` 里配置：
+### 3. 配置 AI
+
+编辑运行目录下的 `.zhs/config.toml`：
 
 ```toml
 [ai]
@@ -58,31 +70,30 @@ base_url = "https://api.openai.com/v1"
 model = "gpt-4o-mini"
 ```
 
-音频由语音转写接口处理，题目、转写和选项交给聊天模型。登录文件和接口密钥只保留在运行目录里。
+音频走语音转写接口，题目和选项交给聊天模型。
 
-**关于转写模型**：默认 `--transcription-model gpt-transcribe` 走 OpenAI 的 `/audio/transcriptions`。如果你的网关不提供该端点，可以在插件配置里指定一个支持音频输入的聊天模型，后端会自动回退到 chat 音频通道：
+### 4. 验证
 
-```yaml
-- insert:
-    - id: zhs-listening
-      name: dsh-zhs-listening
-      config:
-        transcriptionModel: qwen3.8-omni-flash
+在 DSH 里运行 `zhs_listening_status`，应该看到 `uv` 有版本号、`hasConfigFile` 和 `hasSavedLoginFile` 都是 `true`。
+
+然后试试：
+
+```
+zhs_fetch({ type: "course" })
 ```
 
-## 在 DSH 里使用
+正常会输出你的课程列表：
 
-从浏览器打开知到作业的答题页，复制页面链接，然后在 DSH 里说：
+```
+[知到] 1 门课程
+  英语交流视听说 (courseId=1000009084)
+[Hike] 0 门课程
+[AI] 0 门课程
+```
 
-> 检查这个知到作业能不能读到听力和选项，导出到文件。链接是……
+## 用自然语言驱动
 
-> 预览这份作业的答案，给我英文原句依据。链接是……
-
-> 把有依据的答案保存到草稿。链接是……
-
-> 核对这份作业的判分，告诉我哪几题错了。链接是……
-
-除了听力作业，刷课、作业、考试、数据获取也都能用自然语言驱动：
+装好之后不需要记参数，直接说就行：
 
 > 看看我这个账号有哪些课，有哪些待办作业
 
@@ -92,37 +103,27 @@ model = "gpt-4o-mini"
 
 > 导出这门课的题库缓存
 
-### 工具清单
+听力作业需要先从浏览器复制答题页链接：
 
-| 工具 | 功能 |
-| --- | --- |
-| `zhs_listening_status` | 环境与登录自检 |
-| `zhs_play` | 刷视频（知到 / Hike / AI 课程） |
-| `zhs_homework` | 自动做作业 |
-| `zhs_exam` | 课程考试 |
-| `zhs_fetch` | 拉课程和作业列表 |
-| `zhs_cache` | 题库缓存导入导出 |
-| `zhs_listening_run` | 听力作业读题 / 预览 / 暂存草稿 |
-| `zhs_listening_check` | 读逐题判分，定位错题 |
-| `zhs_listening_transcribe` | 本地 Whisper 兜底转写 |
-| `job_output`、`job_list`、`job_kill` | 读取、列出或停止后台任务 |
+> 预览这份作业的答案，给我英文原句依据。链接是……
 
-完整参数和权限说明见 [docs/tools.md](docs/tools.md)。
+> 把有依据的答案保存到草稿。链接是……
 
-### 什么操作会改动平台数据
+> 核对这份作业的判分，告诉我哪几题错了。链接是……
 
-只有三处，而且都需要审批：
+## 哪些操作会改动平台数据
 
-| 操作 | 触发条件 |
-| --- | --- |
-| 作业提交与重做 | `zhs_homework` 传 `allowSubmit: true` |
-| 交卷 | `zhs_exam` 传 `allowSubmit: true`（**不可撤销**） |
-| 写入草稿 | `zhs_listening_run` 传 `mode: "draft"` |
+只有三处，且都会弹审批：
+
+| 操作 | 触发条件 | 风险 |
+| --- | --- | --- |
+| 作业提交与重做 | `zhs_homework` 传 `allowSubmit: true` | 会按阈值反复重做 |
+| 交卷 | `zhs_exam` 传 `allowSubmit: true` | **不可撤销** |
+| 写入草稿 | `zhs_listening_run` 传 `mode: "draft"` | 会写进作业草稿 |
 
 其余工具都是只读或本地操作。`zhs_play` 会上报学习进度，但不改分数。
 
-默认模式是 `preview`。用 `export: true` 可把音频和 `questions.json` 写入导出目录。单独的问题音频读取失败或模型找不到依据时，对应题目会标明原因。核对草稿后可在知到页面手动提交。
-
+参数校验集中在 `lib/tasks.js`，命令一律用 argv 数组传给子进程、不经过 shell，所以 `;`、`|`、反引号都不会被解释成命令。
 
 ## 三个实战结论
 
@@ -130,7 +131,7 @@ model = "gpt-4o-mini"
 
 ### 1. 选项顺序每次都会变，必须按内容匹配
 
-平台在答题页明确写着「选择题选项顺序为随机排列」。**任何按序号保存答案的做法都会错位。** 插件一律用归一化后的选项文本去匹配选项 id，只有唯一命中才写入。
+答题页明确写着「选择题选项顺序为随机排列」。**按序号保存答案一定错位。** 插件一律用归一化后的选项文本去匹配选项 id，只有唯一命中才写入。
 
 ### 2. 提交前拿不到标准答案
 
@@ -143,17 +144,17 @@ model = "gpt-4o-mini"
 | 前端 JS 静态扫描 | 业务代码在动态 chunk 里，无答案接口 |
 | 页面 XHR 监听 | 全页仅 8 个接口，没有「查看答案」按钮 |
 
-知到内置 AI 的 `chatHome` 接口确实会给你答案，但**不可靠**：实测把听力原文完整喂给它，它仍然推荐了错误选项。它是通用模型在推理，不是答案库。
+知到内置 AI 的 `chatHome` 接口确实会回答你，但**不可靠**：实测把听力原文完整喂给它，它仍然推荐了错误选项。它是通用模型在推理，不是答案库。
 
 ### 3. 用判分反馈收敛，而不是靠猜
 
-`getStuAnswerInfo` 会逐题返回得分，配合每份作业的重做额度（通常 3 次），可以：
+`getStuAnswerInfo` 会逐题返回得分，配合每份作业的重做额度（通常 3 次）：
 
 1. 按原文作答并提交
 2. 读判分，精确定位错题
 3. 对错题用排除法，下一轮锁定答案
 
-`zhs_listening_check` 就是干这个的。把试过的选项传进去，它会返回还没试过的候选：
+把试过的选项传给 `zhs_listening_check`，它会返回还没试过的候选：
 
 ```
 zhs_listening_check({
@@ -162,7 +163,7 @@ zhs_listening_check({
 })
 ```
 
-### 一个需要注意的现象
+### 一个反直觉的现象
 
 有些题的**平台答案与音频原文矛盾**。实测第八章：
 
@@ -171,26 +172,28 @@ zhs_listening_check({
 | 1.1 | `Email is currently the most popular form of online communication` | Sending messages through social media sites |
 | 2.1 | `More than 70% of people use their smartphones to text` | More than 43 percent |
 
-这类题靠「读原文 / 问 AI」都会答错，**只能靠判分反馈反推**。这也是为什么重做次数要省着用。
+这类题靠「读原文 / 问 AI」都会答错，**只能靠判分反馈反推**。这也是重做次数要省着用的原因。
 
 ## 本地转写兜底
 
-云端转写被限流（常见错误码 `40302`）时，用本地 Whisper：
+云端转写被限流（常见错误码 `40302`、`429`）时：
 
 ```
 zhs_listening_transcribe({ files: ["C:/path/audio-01.mp3"] })
 ```
 
-插件会先用 ffmpeg 转成 16kHz 单声道 WAV，再用 faster-whisper 识别。首次运行会下载模型（默认 `small.en`，约 500MB），可通过 `asrModel` 改成 `tiny.en` 加速。
+插件先用 ffmpeg 转成 16kHz 单声道 WAV，再用 faster-whisper 识别。
 
 依赖：
 
 - `ffmpeg` 在 PATH 中，或用 `ffmpegPath` 指定绝对路径
-- uv 能安装 `faster-whisper`（国内可设 `HF_ENDPOINT=https://hf-mirror.com`）
+- uv 能安装 `faster-whisper`；国内建议设 `HF_ENDPOINT=https://hf-mirror.com`
 
-## 可选配置
+首次运行会下载模型。默认 `small.en` 约 500MB，可用 `asrModel` 改成 `tiny.en` 提速。
 
-可在当前 profile 的 Cordis 配置中覆盖插件 ID `zhs-listening` 的设置。
+## 配置项
+
+在 profile 的 Cordis 配置里覆盖插件 ID `zhs-listening` 的设置。
 
 | 配置 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -198,11 +201,56 @@ zhs_listening_transcribe({ files: ["C:/path/audio-01.mp3"] })
 | `uvPath` | `uv` | uv 可执行文件 |
 | `transcriptionModel` | 空（用后端默认） | 支持音频输入的聊天模型 |
 | `ffmpegPath` | `ffmpeg` | 本地转写用的 ffmpeg |
-| `asrDir` | `<dataDir>/asr` | 本地模型和临时 WAV |
+| `asrDir` | `<dataDir>/asr` | 本地模型与临时 WAV |
 | `asrModel` | `small.en` | whisper 模型规格 |
-| `timeoutSeconds` | 900 | 单次任务超时 |
+| `timeoutSeconds` | 900 | 单次任务超时，30-3600 |
+
+**如果你的网关不提供 `/audio/transcriptions`**，指定一个支持音频输入的聊天模型即可，后端会自动回退：
+
+```yaml
+- insert:
+    - id: zhs-listening
+      name: dsh-zhs-listening
+      config:
+        transcriptionModel: qwen3.8-omni-flash
+```
 
 后端来源可用环境变量 `ZHS_BACKEND` 覆盖，默认固定到已发布的 Git 提交，保证可复现。
+
+## 常见问题
+
+**报 `CAS SSO 认证失败`**
+
+登录态过期，重新跑 `zhs login`。
+
+**报 `Permission denied: .../.zhs/logs/zhs_*.log`**
+
+后端要往运行目录写日志，被沙箱拦了。把 DSH 的沙箱模式调到 `danger-full-access`，或把运行目录指到工作区内：
+
+```yaml
+config:
+  dataDir: D:/work/zhs-run
+```
+
+**转写报 `40302` 或 `429`**
+
+网关限流。等一段时间，或改用 `zhs_listening_transcribe` 本地转写。
+
+**`zhs_listening_run` 报「作业未返回可识别的题目」**
+
+通常是登录态失效，或这份作业有当前模式读不了的非音频附件。先用 `mode: "inspect"` 看看能读到什么。
+
+**后台任务卡住**
+
+`job_kill({ jobId })` 取消。同一时刻只允许一个知到任务运行，重复启动会直接报错。
+
+## 文档
+
+| 文档 | 内容 |
+| --- | --- |
+| [docs/tools.md](docs/tools.md) | 全部工具的参数、权限边界、典型用法 |
+| [docs/workflow.md](docs/workflow.md) | 从读题到满分的完整流程，含 7 份作业的实战记录 |
+| [docs/zhidao-api.md](docs/zhidao-api.md) | 实测的接口行为，哪些能拿到答案、哪些拿不到 |
 
 ## 开发
 
@@ -210,7 +258,7 @@ zhs_listening_transcribe({ files: ["C:/path/audio-01.mp3"] })
 npm test
 ```
 
-覆盖插件注册、参数校验、任务取消、草稿确认，以及选项归一化、复合题编号、判分汇总、排除法、答案校验等纯逻辑。
+18 项测试，覆盖插件注册、参数校验、任务取消、草稿审批，以及选项归一化、复合题编号、判分汇总、排除法、答案校验、命令注入防护。
 
 ## 许可
 
