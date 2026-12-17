@@ -1,6 +1,6 @@
-﻿{
+{
   "name": "dsh-zhs-listening",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "DeepSeek Harness toolkit for Zhihuishu/Zhidao: QR login, play videos, do homework, take exams, manage question cache, and answer listening homework with transcribed evidence",
   "type": "module",
   "main": "index.js",
@@ -21,7 +21,8 @@
     }
   },
   "scripts": {
-    "test": "node --test index.test.js lib/lib.test.js lib/tasks.test.js lib/login.test.js lib/captcha.test.js"
+    "test": "node --test index.test.js lib/lib.test.js lib/tasks.test.js lib/login.test.js lib/captcha.test.js",
+    "test:py": "uv run --python 3.13 --no-project --with pytest python -m pytest scripts/test_zhs_common.py -q"
   },
   "license": "MIT",
   "repository": {

@@ -18,6 +18,7 @@
 | 考试 | `zhs_exam` | 课程考试，默认不交卷 |
 | 看数据 | `zhs_fetch` | 拉课程列表、作业列表 |
 | 题库缓存 | `zhs_cache` | 导出 / 导入，换设备不用重跑模型 |
+| 作业流水线 | `zhs_paper` | 导出题目音频、按文本保存、复用旧答案 |
 | 听力作业 | `zhs_listening_run` | 读题、转写、预览答案、暂存草稿 |
 | 判分核对 | `zhs_listening_check` | 读逐题得分，列出错题和剩余候选 |
 | 本地转写 | `zhs_listening_transcribe` | 云端不可用时的兜底 |
@@ -267,6 +268,55 @@ uv run --python 3.13 --no-project --with opencv-python-headless --with numpy ...
 ```
 zhs_captcha({ action: "disable" })
 ```
+
+## 作业流水线
+
+`zhs_paper` 把「导出 → 转写 → 作答 → 判分 → 重做」串起来，换账号或批量处理时最省事。
+
+### 导出题目与音频
+
+```
+zhs_paper({ action: "dump", name: "第一章单元测试", download: true })
+```
+
+产物是 `questions.json` 加音频文件。**材料音频藏在父题的 `listenData`**，不在 `questionDatas` —— 这一点最容易漏，漏了就只有问题录音、没有短文。
+
+### 复用旧答案
+
+换账号时，把上一个账号验证过的答案按选项文本映射过来：
+
+```
+zhs_paper({ action: "reuse", answers: "old.json", papers: "papers.json", out: "reuse.json" })
+```
+
+选项顺序会变，所以只按文本比对（并且忽略空格差异，容忍平台把 `They` 拆成 `T hey`）。返回里会列出对不上的题，那些需要重新处理。
+
+### 保存与提交
+
+```
+zhs_paper({ action: "save", name: "第三章单元测试", answers: "reuse.json", submit: true })
+```
+
+有题没匹配上时**不会提交**，避免交一份残缺的卷子。要改已提交的卷子先加 `redo: true`。
+
+### 也可以直接跑脚本
+
+`scripts/` 下的脚本都能独立执行，适合调试：
+
+```sh
+uv run --python 3.13 --no-project --with <backend> python scripts/check_homework.py --name 第一章单元测试
+```
+
+| 脚本 | 作用 |
+| --- | --- |
+| `zhs_common.py` | 公共逻辑：题目编号、选项匹配、判分读取 |
+| `check_homework.py` | 读逐题判分 |
+| `dump_paper.py` | 导出题目与音频 |
+| `save_answers.py` | 按文本保存答案 |
+| `reuse_answers.py` | 复用旧答案 |
+| `transcribe_dir.py` | 批量本地转写 |
+| `enable_captcha.py` | 写验证码配置 |
+| `login_qr.py` | 扫码登录 |
 
 ## 常见问题
 

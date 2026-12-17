@@ -29,6 +29,7 @@ const TOOL = {
   fetch: 'zhs_fetch',
   cache: 'zhs_cache',
   captcha: 'zhs_captcha',
+  paper: 'zhs_paper',
 }
 
 const output = {
@@ -331,6 +332,60 @@ export function apply(ctx, rawConfig = {}) {
       } catch {
         return { status: 'error', detail: '配置脚本未返回 JSON。', raw: result.stdout.slice(-500) }
       }
+    },
+  })
+
+  // ---------- 作业流水线 ----------
+
+  ctx.tools.register({
+    name: TOOL.paper,
+    description: '作业流水线：dump 导出题目与音频（材料音频在 listenData），save 按选项文本保存并可选提交，reuse 复用旧答案。用于批量处理与换账号迁移。',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['dump', 'save', 'reuse'], description: '操作类型' },
+        name: { type: 'string', description: 'dump/save 时的作业名，如 第三章单元测试' },
+        answers: { type: 'string', description: 'save/reuse 的答案 JSON 路径' },
+        papers: { type: 'string', description: 'reuse 的题目 JSON 路径' },
+        out: { type: 'string', description: '输出目录或文件' },
+        download: { type: 'boolean', description: 'dump 时是否下载音频' },
+        submit: { type: 'boolean', description: 'save 时是否提交（需审批）' },
+        redo: { type: 'boolean', description: 'save 时是否先重置（需审批）' },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+    output,
+    async execute(args, exec) {
+      const scripts = new URL('./scripts/', import.meta.url).pathname.replace(/^\/(?=[A-Za-z]:)/u, '')
+      const py = (name, extra) => ['run', '--python', '3.13', '--no-project',
+        '--with', config.backend, '--with', 'httpx', '--with', 'opencv-python-headless', '--with', 'numpy',
+        'python', join(scripts, name), ...extra]
+
+      let argv
+      if (args.action === 'dump') {
+        if (!args.name) throw new Error('dump 需要 name。')
+        argv = py('dump_paper.py', ['--name', args.name, ...(args.out ? ['--out', args.out] : []),
+          ...(args.download ? ['--download'] : [])])
+      } else if (args.action === 'save') {
+        if (!args.answers) throw new Error('save 需要 answers 路径。')
+        argv = py('save_answers.py', ['--answers', args.answers,
+          ...(args.name ? ['--only', args.name] : []),
+          ...(args.submit ? ['--submit'] : []), ...(args.redo ? ['--redo'] : [])])
+      } else {
+        if (!args.answers || !args.papers) throw new Error('reuse 需要 answers 与 papers。')
+        argv = py('reuse_answers.py', ['--answers', args.answers, '--papers', args.papers,
+          ...(args.out ? ['--out', args.out] : [])])
+      }
+
+      const writes = args.action === 'save' && (args.submit || args.redo)
+      return startJob({
+        exec,
+        argv,
+        label: `作业流水线 ${args.action}`,
+        kind: 'zhs-paper',
+        approvalReason: writes ? '会重置或提交作业，影响平台成绩。' : undefined,
+      })
     },
   })
 
