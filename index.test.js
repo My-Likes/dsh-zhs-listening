@@ -20,7 +20,7 @@ test('only Zhidao homework links can produce backend arguments', () => {
   ]) {
     assert.throws(() => homeworkUrl(url), /知到作业/)
   }
-  const config = { dataDir: tmpdir() }
+  const config = { dataDir: tmpdir(), backend: BACKEND }
   assert.deepEqual(listeningArgs(config, { url: SAMPLE }).argv, [
     'tool', 'run', '--python', '3.13', '--from', BACKEND, 'zhs', 'listen', '--url', SAMPLE,
   ])

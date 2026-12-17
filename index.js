@@ -28,6 +28,7 @@ const TOOL = {
   exam: 'zhs_exam',
   fetch: 'zhs_fetch',
   cache: 'zhs_cache',
+  captcha: 'zhs_captcha',
 }
 
 const output = {
@@ -217,7 +218,7 @@ export function apply(ctx, rawConfig = {}) {
     async execute(args, exec) {
       return startJob({
         exec,
-        argv: backendArgs(...playArgs(args)),
+        argv: backendArgs(config.backend, ...playArgs(args)),
         label: '知到刷课',
         kind: 'zhs-play',
       })
@@ -250,7 +251,7 @@ export function apply(ctx, rawConfig = {}) {
     async execute(args, exec) {
       return startJob({
         exec,
-        argv: backendArgs(...homeworkArgs(args)),
+        argv: backendArgs(config.backend, ...homeworkArgs(args)),
         label: '知到作业',
         kind: 'zhs-homework',
         approvalReason: needsApproval('homework', args)
@@ -283,11 +284,53 @@ export function apply(ctx, rawConfig = {}) {
     async execute(args, exec) {
       return startJob({
         exec,
-        argv: backendArgs(...examArgs(args)),
+        argv: backendArgs(config.backend, ...examArgs(args)),
         label: '知到考试',
         kind: 'zhs-exam',
         approvalReason: needsApproval('exam', args) ? '答题后会直接交卷，交卷不可撤销。' : undefined,
       })
+    },
+  })
+
+  ctx.tools.register({
+    name: TOOL.captcha,
+    description: '配置验证码自动求解。作业提交频繁时平台会弹滑块，开启后自动识别缺口并通过。fp 可从浏览器 cookie gdxidpyhxdE 获取，也可在 zhs_login 后自动取得。',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['enable', 'disable'], description: 'enable 启用，disable 关闭' },
+        fp: { type: 'string', description: 'IRisk 设备指纹，约 190 字符；留空则尝试从已保存 cookie 提取' },
+        apiKey: { type: 'string', description: '点选验证码用的识图模型 Key（滑块不需要）' },
+        baseUrl: { type: 'string', description: '识图模型 Base URL' },
+        model: { type: 'string', description: '支持图片输入的模型名' },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+    output,
+    async execute(args) {
+      const script = new URL('./scripts/enable_captcha.py', import.meta.url).pathname
+      const local = script.replace(/^\/(?=[A-Za-z]:)/u, '')
+      const argv = ['run', '--python', '3.13', '--no-project', 'python', local,
+        '--workdir', config.dataDir]
+      if (args.action === 'disable') {
+        argv.push('--disable')
+      } else {
+        if (args.fp) argv.push('--fp', args.fp)
+        else argv.push('--from-cookies', join(config.dataDir, '.zhs', 'cookies.json'))
+        if (args.apiKey) argv.push('--api-key', args.apiKey)
+        if (args.baseUrl) argv.push('--base-url', args.baseUrl)
+        if (args.model) argv.push('--model', args.model)
+      }
+      const result = await runProcess(config.uvPath, argv, {
+        cwd: config.dataDir,
+        signal: AbortSignal.timeout(120_000),
+      })
+      try {
+        return JSON.parse(result.stdout)
+      } catch {
+        return { status: 'error', detail: '配置脚本未返回 JSON。', raw: result.stdout.slice(-500) }
+      }
     },
   })
 
@@ -308,7 +351,7 @@ export function apply(ctx, rawConfig = {}) {
     async execute(args, exec) {
       return startJob({
         exec,
-        argv: backendArgs(...fetchArgs(args)),
+        argv: backendArgs(config.backend, ...fetchArgs(args)),
         label: '获取知到课程数据',
         kind: 'zhs-fetch',
       })
@@ -337,7 +380,7 @@ export function apply(ctx, rawConfig = {}) {
         : cacheImportArgs(args)
       return startJob({
         exec,
-        argv: backendArgs(...argv),
+        argv: backendArgs(config.backend, ...argv),
         label: `题库缓存 ${args.action}`,
         kind: 'zhs-cache',
       })
@@ -349,13 +392,14 @@ export function apply(ctx, rawConfig = {}) {
 async function runLogin(config, { timeoutSeconds }) {
   const script = new URL('./scripts/login_qr.py', import.meta.url).pathname
   const local = script.replace(/^\/(?=[A-Za-z]:)/u, '')
-  const imagePath = join(config.dataDir, 'login-qr.png')
+  const imagePath = join(config.qrImageDir, 'login-qr.png')
+  // 后端包必须显式安装：脚本要 import zhs，而 uv run --no-project 的隔离环境里没有它。
   const argv = [
     'run', '--python', '3.13', '--no-project',
-    '--with', 'httpx', '--with', 'pydantic', '--with', 'typer', '--with', 'loguru',
-    '--with', 'pycryptodome', '--with', 'tomli-w', '--with', 'beautifulsoup4', '--with', 'lxml',
-    '--with', 'pillow', '--with', 'qrcode',
-    'python', local, '--image-path', imagePath, '--timeout', String(timeoutSeconds),
+    '--with', config.backend,
+    '--with', 'pillow',
+    'python', local, '--image-path', imagePath, '--workdir', config.dataDir,
+    '--timeout', String(timeoutSeconds),
   ]
 
   const events = []
@@ -383,7 +427,22 @@ async function runLogin(config, { timeoutSeconds }) {
   }
 
   if (last.event === 'ok') {
-    return { status: 'ok', detail: '登录成功，cookie 已保存。', ...base }
+    const out = { status: 'ok', detail: '登录成功，cookie 已保存。', ...base }
+    // 顺手把设备指纹写进 captcha 配置，省掉手动采集 fp 的步骤
+    if (last.fp) {
+      const script = new URL('./scripts/enable_captcha.py', import.meta.url).pathname
+      const local = script.replace(/^\/(?=[A-Za-z]:)/u, '')
+      const applied = await runProcess(config.uvPath, [
+        'run', '--python', '3.13', '--no-project', 'python', local,
+        '--workdir', config.dataDir, '--fp', last.fp,
+      ], { cwd: config.dataDir, signal: AbortSignal.timeout(120_000) }).catch(() => null)
+      try {
+        out.captcha = JSON.parse(applied?.stdout ?? '{}')
+      } catch {
+        out.captcha = { status: 'skipped' }
+      }
+    }
+    return out
   }
   if (last.event === 'scanned') {
     return { status: 'timeout', detail: '已扫码但未确认，请重新扫码。', ...base }
@@ -411,8 +470,7 @@ async function runCheck(config, url, tried) {
   const local = script.replace(/^\/(?=[A-Za-z]:)/u, '')
   const argv = [
     'run', '--python', '3.13', '--no-project',
-    '--with', 'httpx', '--with', 'pydantic', '--with', 'typer', '--with', 'loguru',
-    '--with', 'pycryptodome', '--with', 'tomli-w', '--with', 'beautifulsoup4', '--with', 'lxml',
+    '--with', config.backend,
     'python', local, '--url', url,
   ]
   const result = await runProcess(config.uvPath, argv, {

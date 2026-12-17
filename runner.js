@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+﻿import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -6,11 +6,12 @@ import { join, resolve } from 'node:path'
 
 /**
  * 后端来源，优先级：
- * 1. 环境变量 ZHS_BACKEND（本地开发或自建分支）
- * 2. 默认指向固定提交的上游仓库，保证可复现
+ * 1. 插件配置 backend（本地源码目录或自建分支，推荐）
+ * 2. 环境变量 ZHS_BACKEND
+ * 3. 默认指向固定提交的上游仓库，保证可复现
  */
-export const BACKEND =
-  process.env.ZHS_BACKEND || 'git+https://github.com/My-Likes/zhs.git@7a8cb121ee2eaf73dce72afef2a0751296a57a7c'
+export const DEFAULT_BACKEND = 'git+https://github.com/My-Likes/zhs.git@7a8cb121ee2eaf73dce72afef2a0751296a57a7c'
+export const BACKEND = process.env.ZHS_BACKEND || DEFAULT_BACKEND
 
 const HOMEWORK_ROUTE = /^#\/webExamList\/dohomework\/(?:[^/?#]+\/){4}[^/?#]+(?:\/[^/?#]+)?\/?$/u
 const EXPECTED_DIAGNOSTIC = /^(?:请先在本机运行|请粘贴浏览器中|作业未返回|智慧树请求失败|知到要求验证|没有可保存|第 \d+(?:\.\d+)? 题保存失败|选项已逐题保存|请在 \[ai\]|请配置 \[ai\]|导出目录须)/u
@@ -24,11 +25,14 @@ export function readConfig(raw = {}) {
   const dataDir = resolve(raw.dataDir || join(home, 'zhs-listening'))
   return {
     dataDir,
+    backend: raw.backend || BACKEND,
     uvPath: raw.uvPath || 'uv',
     transcriptionModel: raw.transcriptionModel || '',
     ffmpegPath: raw.ffmpegPath || 'ffmpeg',
     asrDir: resolve(raw.asrDir || join(dataDir, 'asr')),
     asrModel: raw.asrModel || 'small.en',
+    // 二维码默认写到运行目录；沙箱不允许写该目录时改到工作区
+    qrImageDir: resolve(raw.qrImageDir || dataDir),
     timeoutSeconds,
   }
 }
@@ -52,8 +56,8 @@ export function homeworkUrl(value) {
   return url.href
 }
 
-export function backendArgs(...args) {
-  return ['tool', 'run', '--python', '3.13', '--from', BACKEND, 'zhs', ...args]
+export function backendArgs(backend, ...args) {
+  return ['tool', 'run', '--python', '3.13', '--from', backend, 'zhs', ...args]
 }
 
 export function listeningArgs(config, args) {
@@ -62,7 +66,7 @@ export function listeningArgs(config, args) {
   if (!Object.hasOwn(flags, mode)) throw new Error('mode 必须为 inspect、preview 或 draft。')
   if (args.export !== undefined && typeof args.export !== 'boolean') throw new Error('export 必须为布尔值。')
   const exportDir = args.export ? join(config.dataDir, 'exports', randomUUID()) : null
-  const argv = backendArgs('listen', '--url', homeworkUrl(args.url), ...flags[mode])
+  const argv = backendArgs(config.backend, 'listen', '--url', homeworkUrl(args.url), ...flags[mode])
   if (config.transcriptionModel) argv.push('--transcription-model', config.transcriptionModel)
   if (exportDir) argv.push('--export', exportDir)
   return { mode, argv, exportDir }
@@ -78,7 +82,7 @@ export async function status(config) {
     workingDirectory: config.dataDir,
     hasConfigFile: await hasFile('config.toml'),
     hasSavedLoginFile: await hasFile('cookies.json'),
-    backend: BACKEND,
+    backend: config.backend,
     asrDirectory: config.asrDir,
     asrModel: config.asrModel,
   }

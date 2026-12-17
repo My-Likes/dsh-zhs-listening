@@ -12,6 +12,7 @@
 | 能力 | 工具 | 说明 |
 | --- | --- | --- |
 | 登录 | `zhs_login` | 扫码登录，二维码直接显示在对话里 |
+| 验证码 | `zhs_captcha` | 开启滑块自动过码，避免提交频繁被拦 |
 | 刷课 | `zhs_play` | 知到 / Hike / AI 课程，支持倍速、时长限制、选学资源 |
 | 做作业 | `zhs_homework` | 自动答题，可按阈值重做 |
 | 考试 | `zhs_exam` | 课程考试，默认不交卷 |
@@ -226,6 +227,47 @@ zhs_listening_transcribe({ files: ["C:/path/audio-01.mp3"] })
 
 后端来源可用环境变量 `ZHS_BACKEND` 覆盖，默认固定到已发布的 Git 提交，保证可复现。
 
+## 验证码自动过码
+
+提交作业太频繁时，平台会弹**滑块验证**，此时 `homework_do` 会失败。开启自动过码即可继续：
+
+```
+zhs_captcha({ action: "enable", fp: "<190 字符的指纹>" })
+```
+
+`zhs_login` 成功后会自动尝试提取并写入，多数情况不用手动传。
+
+### fp 从哪来
+
+fp 是易盾的 IRisk 设备指纹，**只能从浏览器采集**，就是 cookie `gdxidpyhxdE` 的值，需要 `decodeURIComponent` 解码：
+
+```js
+decodeURIComponent(document.cookie.match(/gdxidpyhxdE=([^;]+)/)[1])
+```
+
+校验规则：长度 150-260（通常 190）、尾段是 `:13位毫秒时间戳`、不含 `%`。
+
+fp 会过期，失效后重新采集即可。
+
+### 两种验证码的区别
+
+| 类型 | 识别方式 | 额外依赖 |
+| --- | --- | --- |
+| 滑块 | OpenCV 边缘匹配找缺口 | 无（只需 `opencv-python-headless`） |
+| 点选 | 视觉模型识图 | `apiKey` + 支持图片输入的 `model` |
+
+作业场景实测弹的是**滑块**，所以配好 fp 就够用，不需要识图模型：
+
+```sh
+uv run --python 3.13 --no-project --with opencv-python-headless --with numpy ...
+```
+
+关闭过码回到「遇验证码停止」的旧行为：
+
+```
+zhs_captcha({ action: "disable" })
+```
+
 ## 常见问题
 
 **登录时看不到二维码**
@@ -253,6 +295,18 @@ job_output({ jobId: "zhs-play-1" })
 **报 `CAS SSO 认证失败`**
 
 登录态过期，重新调用 `zhs_login`。
+
+**提交作业时反复失败，日志显示「服务端要求验证码」**
+
+平台弹了滑块。按上面的「验证码自动过码」配好 fp 即可。
+
+**报 `captcha.enabled = true，但 captcha.api_key / captcha.model 未配置`**
+
+后端启动自检要求点选模式的模型配置。实际弹的是滑块时，填任意非空值让自检通过即可，滑块走 OpenCV 不调用模型。
+
+**过码时日志报 `所选 API Key 已失效`**
+
+点选分支用到了失效的识图 Key。若平台弹的是滑块，这条警告不影响结果；若确实要点选，换成有效的视觉模型 Key。
 
 **报 `Permission denied: .../.zhs/logs/zhs_*.log`**
 
