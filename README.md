@@ -206,14 +206,18 @@ zhs_listening_transcribe({ files: ["C:/path/audio-01.mp3"] })
 
 在 profile 的 Cordis 配置里覆盖插件 ID `zhs-listening` 的设置。
 
+配置表：
+
 | 配置 | 默认值 | 说明 |
 | --- | --- | --- |
 | `dataDir` | DSH 主目录下的 `zhs-listening` | 运行目录 |
+| `backend` | 固定 Git 提交 | 后端来源；本地源码目录用 `--with-editable`，Git 提交用 `uv tool run --from` |
 | `uvPath` | `uv` | uv 可执行文件 |
 | `transcriptionModel` | 空（用后端默认） | 支持音频输入的聊天模型 |
 | `ffmpegPath` | `ffmpeg` | 本地转写用的 ffmpeg |
 | `asrDir` | `<dataDir>/asr` | 本地模型与临时 WAV |
 | `asrModel` | `small.en` | whisper 模型规格 |
+| `qrImageDir` | `<dataDir>` | 登录二维码保存目录（沙箱写不了运行目录时改到工作区） |
 | `timeoutSeconds` | 900 | 单次任务超时，30-3600 |
 
 **如果你的网关不提供 `/audio/transcriptions`**，指定一个支持音频输入的聊天模型即可，后端会自动回退：
@@ -317,6 +321,50 @@ uv run --python 3.13 --no-project --with <backend> python scripts/check_homework
 | `transcribe_dir.py` | 批量本地转写 |
 | `enable_captcha.py` | 写验证码配置 |
 | `login_qr.py` | 扫码登录 |
+
+## 省 token 设计
+
+一次完整的听力作业流程会碰到两类开销：**模型 API 计费**和**工具输出进入对话上下文**。两者都做了收敛。
+
+### 对话上下文
+
+| 做法 | 效果 |
+| --- | --- |
+| 工具输出用紧凑 JSON（去掉缩进） | 同一份结果省掉约 20-30% 的空白字符 |
+| `zhs_listening_check` 默认只回摘要 + 错题明细 | 满分作业不再把每题选项都送回模型 |
+| `job_output` 单次上限 24 KB → 10 KB | 长任务不会把整段日志灌进上下文 |
+| 过滤 loguru 的 `DEBUG` 行 | 这些行只有轮询序号，没有信息量 |
+| `zhs_paper` 的 reuse 结果写入文件 | 不再把整份答案 JSON 打到 stdout |
+| 工具描述精简 | 工具定义常驻系统提示，缩短即省每轮开销 |
+
+需要完整明细时显式要：
+
+```
+zhs_listening_check({ url: "...", verbose: true })
+```
+
+### 模型 API
+
+| 做法 | 效果 |
+| --- | --- |
+| 优先本地转写（faster-whisper） | 转写完全不消耗 token |
+| 转写按音频内容哈希缓存 | 同一段材料跨题、跨轮只转写一次 |
+| 答案按「材料+问题+选项+模型」哈希缓存 | 重做、重复预览时同一题不再请求模型 |
+| 提示词精简到 192 字 | 原来 236 字，每题都发 |
+| `max_tokens=400` 限制输出 | 答案只需一个 JSON，不需要长解释 |
+
+缓存落在运行目录的 `.zhs/cache/`：
+
+- `listening_transcripts.json`：音频哈希 → 转写文本
+- `listening_answers.json`：题目哈希 → 答案
+
+删掉这两个文件即可强制重新计算。
+
+### 关于后端来源
+
+`backend` 指向本地源码目录时，插件用 `uv run --with-editable` 调用，改动立即生效；
+指向 Git 提交时用 `uv tool run --from`，可复现，但 `uv` 会缓存已构建的环境，
+改后端源码不会生效。
 
 ## 常见问题
 

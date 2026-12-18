@@ -1,6 +1,6 @@
 # 工具参考
 
-插件把 zhs 后端的命令包装成 DSH 工具，加上听力作业专用的扩展能力，一共 **10 个工具**。
+插件把 zhs 后端的命令包装成 DSH 工具，加上听力作业专用的扩展能力，一共 **12 个工具**。
 
 ## 工具清单
 
@@ -13,6 +13,8 @@
 | `zhs_exam` | `exam` | 视参数 | 视参数 | 课程考试 |
 | `zhs_fetch` | `fetch` | 否 | 否 | 拉课程 / 作业列表 |
 | `zhs_cache` | `cache` | 否 | 否 | 题库缓存导入导出 |
+| `zhs_captcha` | — | 否 | 否 | 验证码自动过码配置 |
+| `zhs_paper` | — | 仅 save 的 submit/redo | 同左 | 作业流水线 dump / save / reuse |
 | `zhs_listening_run` | `listen` | 仅 draft | 仅 draft | 听力作业读题 / 预览 / 暂存 |
 | `zhs_listening_check` | — | 否 | 否 | 读逐题判分 |
 | `zhs_listening_transcribe` | — | 否 | 否 | 本地 Whisper 兜底转写 |
@@ -190,8 +192,10 @@ zhs_cache({ action: "import", files: ["D:/cache/1000009084.json"] })
 | --- | --- | --- |
 | `url` | `string` | 作业答题页链接 |
 | `tried` | `object` | `{ 题号: ["已试过的选项内容"] }` |
+| `verbose` | `boolean` | 返回完整 questions 明细和 plan 文本 |
 
-返回得分、错题号、剩余重做次数，以及排除法算出的剩余候选：
+默认只返回摘要：`total`、`got`、`perfect`、`remainingRedos`、`wrong`（错题号）、
+`wrongDetails`（仅错题的选项与已选项）和 `candidates`。满分作业不会把每题选项送进模型上下文。
 
 ```
 zhs_listening_check({
@@ -211,6 +215,49 @@ zhs_listening_check({
 
 会自动先把音频转成 16kHz 单声道 WAV 再识别。
 
+### zhs_paper
+
+作业流水线。`dump` 导出题目与音频（材料音频在父题 `listenData`）；
+`save` 按选项文本保存并可选提交；`reuse` 把旧答案按文本映射到新题目。
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `action` | `dump` \| `save` \| `reuse` | 操作类型 |
+| `name` | `string` | dump/save 时的作业名 |
+| `answers` | `string` | save/reuse 的答案 JSON 路径 |
+| `papers` | `string` | reuse 的题目 JSON 路径 |
+| `out` | `string` | 输出目录或文件；reuse 未指定时默认写到运行目录 `exports/reuse-<时间戳>.json` |
+| `download` | `boolean` | dump 时是否下载音频 |
+| `submit` | `boolean` | save 时是否提交（需审批） |
+| `redo` | `boolean` | save 前是否先重置（需审批） |
+
+`reuse` 的结果写入文件而不打印整份答案 JSON，避免答案全文进入模型上下文。
+返回结果会带上 `out` 路径。
+
+### zhs_captcha
+
+验证码自动求解配置。
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `action` | `enable` \| `disable` | 启用或关闭 |
+| `fp` | `string` | IRisk 设备指纹；留空则尝试从已保存 cookie `gdxidpyhxdE` 提取 |
+| `apiKey` / `baseUrl` / `model` | `string` | 点选验证码用的识图模型；滑块不需要 |
+
+## Token 开销
+
+工具输出默认用紧凑 JSON（无缩进），`zhs_listening_check` 默认只给摘要和错题；
+进度输出里 loguru 的 `DEBUG` 行会被过滤，`job_output` 单次上限从 24 KB 降到 10 KB。
+工具描述也做了精简，减少每轮请求的系统提示。
+
+模型 API 侧的省 token：
+
+- 本地转写（`zhs_listening_transcribe` / faster-whisper）不消耗 token，优先使用；
+- 本地 editable 后端（配置 `backend` 指向源码目录）会缓存转写与答案到
+  `.zhs/cache/listening_transcripts.json` 和 `listening_answers.json`，
+  重做/重复预览时同一题不再重复请求模型；
+- 后端 `listening_completion` 限制 `max_tokens=400`，提示词也做了精简。
+
 ## 参数校验
 
 所有参数在 `lib/tasks.js` 集中校验：
@@ -228,7 +275,7 @@ zhs_listening_check({
 
 ## 后台任务
 
-除 `status`、`login`、`check`、`transcribe` 外，其余工具都返回 `jobId`，用 DSH 内置工具管理：
+除 `status`、`login`、`check`、`transcribe`、`captcha` 外，其余工具都返回 `jobId`，用 DSH 内置工具管理：
 
 | 工具 | 作用 |
 | --- | --- |

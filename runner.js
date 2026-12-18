@@ -1,4 +1,4 @@
-﻿import { spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -56,7 +56,21 @@ export function homeworkUrl(value) {
   return url.href
 }
 
+/** 判断 backend 是否为本地源码目录。 */
+export function isLocalBackend(backend) {
+  const text = String(backend ?? '')
+  return /^[A-Za-z]:[\\/]/u.test(text) || text.startsWith('/') || text.startsWith('./') || text.startsWith('.\\')
+}
+
+/** 本地目录用 --with-editable，改动立即生效；git/包名走 --with。 */
+export function backendDependencyArgs(backend) {
+  return isLocalBackend(backend) ? ['--with-editable', backend] : ['--with', backend]
+}
+
 export function backendArgs(backend, ...args) {
+  if (isLocalBackend(backend)) {
+    return ['run', '--python', '3.13', '--no-project', '--with-editable', backend, 'zhs', ...args]
+  }
   return ['tool', 'run', '--python', '3.13', '--from', backend, 'zhs', ...args]
 }
 

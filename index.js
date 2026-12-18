@@ -1,7 +1,8 @@
 import { join } from 'node:path'
 
-import { backendArgs, listeningArgs, readConfig, runListening, runProcess, status } from './runner.js'
-import { buildRedoPlan, remainingCandidates } from './lib/grade.js'
+import { backendArgs, backendDependencyArgs, listeningArgs, readConfig, runListening, runProcess, status } from './runner.js'
+import { compactCheckResult } from './lib/grade.js'
+import { debugFilter } from './lib/logs.js'
 import { parseAnswer, verifyAnswer } from './lib/answer.js'
 import { toWav, transcribeWavs } from './lib/local-asr.js'
 import {
@@ -34,7 +35,8 @@ const TOOL = {
 
 const output = {
   schema: { type: 'object', additionalProperties: true },
-  render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+  // 紧凑 JSON：省掉缩进和换行，模型上下文的 token 更少
+  render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
 }
 
 export function apply(ctx, rawConfig = {}) {
@@ -67,7 +69,7 @@ export function apply(ctx, rawConfig = {}) {
       label,
       owner: agent.id,
       toolCall: { callId: exec.callId, rootCallId: exec.rootCallId ?? exec.callId },
-      outputLimitBytes: 24_000,
+      outputLimitBytes: 10_000,
       run(job) {
         if (running) throw new Error('已有知到任务在运行。')
         const controller = new AbortController()
@@ -75,16 +77,19 @@ export function apply(ctx, rawConfig = {}) {
         job.updateProgress('正在准备知到任务')
         // 后端的答题进度主要走 stderr（loguru 控制台），必须一并接出来，
         // 否则宿主只能看到 stdout 的空行，表现为「看不到答题情况」。
+        // DEBUG 行是噪声，不进 job 输出，省 token。
+        const stderr = debugFilter()
         const done = runListening(config, { argv }, controller.signal, chunk => {
           job.append(chunk, { channel: 'stdout' })
         }, chunk => {
-          job.append(chunk, { channel: 'stderr' })
+          stderr.feed(chunk, line => job.append(line, { channel: 'stderr' }))
         }).catch(error => {
           if (controller.signal.aborted) return { status: 'killed', detail: '已取消知到任务。' }
           if (error.name === 'TimeoutError') return { status: 'failed', detail: '知到任务运行超时。' }
           if (error.code === 'ENOENT') return { status: 'failed', detail: '找不到 uv，请检查 DSH 的 PATH。' }
           return { status: 'failed', detail: '无法运行知到命令，请检查运行目录和依赖。' }
         }).finally(() => {
+          stderr.flush(line => job.append(line, { channel: 'stderr' }))
           if (running === controller) running = null
         })
         return { cancel: () => controller.abort(), done }
@@ -97,7 +102,7 @@ export function apply(ctx, rawConfig = {}) {
 
   ctx.tools.register({
     name: TOOL.status,
-    description: '查看知到工具的运行目录、uv、配置、本地登录文件、本地转写环境和当前任务状态。',
+    description: '知到环境自检：运行目录、uv、配置、登录态、本地转写环境、当前任务状态。',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
     output,
     async execute() {
@@ -107,7 +112,7 @@ export function apply(ctx, rawConfig = {}) {
 
   ctx.tools.register({
     name: TOOL.login,
-    description: '扫码登录知到。生成二维码图片并返回可打开的路径，然后用知到 APP 扫码确认。登录态通常十几小时有效，过期后重新调用本工具即可。',
+    description: '扫码登录知到：返回二维码图片路径和事件流（qr/scanned/ok）。登录态过期后重新调用即可。',
     parameters: {
       type: 'object',
       properties: {
@@ -125,7 +130,7 @@ export function apply(ctx, rawConfig = {}) {
 
   ctx.tools.register({
     name: TOOL.run,
-    description: '处理一份知到听力作业。inspect 读取题目和音频，preview 转写并给出答案依据，draft 经确认后暂存草稿（不提交）。返回 jobId，用 job_output 读取进度。',
+    description: '处理一份知到听力作业：inspect 读题与音频；preview 转写并给答案依据；draft 经确认后存草稿。返回 jobId，用 job_output 看进度。',
     parameters: {
       type: 'object',
       properties: {
@@ -151,7 +156,7 @@ export function apply(ctx, rawConfig = {}) {
 
   ctx.tools.register({
     name: TOOL.check,
-    description: '读取平台逐题判分：给出得分、错题号、剩余重做机会。传入 tried 可让插件用排除法列出还没试过的选项。',
+    description: '读逐题判分：得分、错题、剩余重做机会。传 tried 可给出排除法剩余候选；verbose 返回完整明细。',
     parameters: {
       type: 'object',
       properties: {
@@ -161,19 +166,20 @@ export function apply(ctx, rawConfig = {}) {
           description: '可选：{ 题号: ["已试过的选项内容", ...] }',
           additionalProperties: { type: 'array', items: { type: 'string' } },
         },
+        verbose: { type: 'boolean', description: '返回完整逐题明细（默认只给摘要和错题）' },
       },
       required: ['url'],
       additionalProperties: false,
     },
     output,
     async execute(args) {
-      return runCheck(config, args.url, args.tried ?? {})
+      return runCheck(config, args.url, args.tried ?? {}, args.verbose === true)
     },
   })
 
   ctx.tools.register({
     name: TOOL.transcribe,
-    description: '用本地 faster-whisper 转写音频（云端转写不可用时的兜底）。自动先转成 16kHz 单声道 WAV。',
+    description: '本地 faster-whisper 转写音频（云端不可用时兜底）；自动转 16kHz 单声道 WAV。',
     parameters: {
       type: 'object',
       properties: {
@@ -199,7 +205,7 @@ export function apply(ctx, rawConfig = {}) {
 
   ctx.tools.register({
     name: TOOL.play,
-    description: '刷知到/Hike/AI 课程视频。可用 courses（课程 ID 列表）、url（课程页链接）或 aiCourse + aiClass 指定课程。返回 jobId。',
+    description: '刷知到/Hike/AI 课程视频。用 courses、url 或 aiCourse+aiClass 指定课程。返回 jobId。',
     parameters: {
       type: 'object',
       properties: {
@@ -230,7 +236,7 @@ export function apply(ctx, rawConfig = {}) {
 
   ctx.tools.register({
     name: TOOL.homework,
-    description: '自动做知到/AI 课程作业。默认只答题不主动提交，allowSubmit 为 true 时才会按阈值重做并提交（需审批）。',
+    description: '自动做知到/AI 作业。默认只答不提交；allowSubmit 为 true 才按阈值重做提交（需审批）。',
     parameters: {
       type: 'object',
       properties: {
@@ -266,7 +272,7 @@ export function apply(ctx, rawConfig = {}) {
 
   ctx.tools.register({
     name: TOOL.exam,
-    description: '处理知到/AI 课程考试。默认只答题不交卷，allowSubmit 为 true 时才会提交（需审批，交卷不可撤销）。',
+    description: '知到/AI 课程考试。默认只答不交卷；allowSubmit 为 true 才交卷（需审批，不可撤销）。',
     parameters: {
       type: 'object',
       properties: {
@@ -295,7 +301,7 @@ export function apply(ctx, rawConfig = {}) {
 
   ctx.tools.register({
     name: TOOL.captcha,
-    description: '配置验证码自动求解。作业提交频繁时平台会弹滑块，开启后自动识别缺口并通过。fp 可从浏览器 cookie gdxidpyhxdE 获取，也可在 zhs_login 后自动取得。',
+    description: '配置验证码自动求解（作业提交频繁时平台弹滑块，自动识别缺口通过）。',
     parameters: {
       type: 'object',
       properties: {
@@ -339,7 +345,7 @@ export function apply(ctx, rawConfig = {}) {
 
   ctx.tools.register({
     name: TOOL.paper,
-    description: '作业流水线：dump 导出题目与音频（材料音频在 listenData），save 按选项文本保存并可选提交，reuse 复用旧答案。用于批量处理与换账号迁移。',
+    description: '作业流水线：dump 导出题目与音频；save 按选项文本保存并可选提交；reuse 复用旧答案。',
     parameters: {
       type: 'object',
       properties: {
@@ -359,10 +365,11 @@ export function apply(ctx, rawConfig = {}) {
     async execute(args, exec) {
       const scripts = new URL('./scripts/', import.meta.url).pathname.replace(/^\/(?=[A-Za-z]:)/u, '')
       const py = (name, extra) => ['run', '--python', '3.13', '--no-project',
-        '--with', config.backend, '--with', 'httpx', '--with', 'opencv-python-headless', '--with', 'numpy',
+        ...backendDependencyArgs(config.backend), '--with', 'httpx', '--with', 'opencv-python-headless', '--with', 'numpy',
         'python', join(scripts, name), ...extra]
 
       let argv
+      let out = args.out
       if (args.action === 'dump') {
         if (!args.name) throw new Error('dump 需要 name。')
         argv = py('dump_paper.py', ['--name', args.name, ...(args.out ? ['--out', args.out] : []),
@@ -374,18 +381,20 @@ export function apply(ctx, rawConfig = {}) {
           ...(args.submit ? ['--submit'] : []), ...(args.redo ? ['--redo'] : [])])
       } else {
         if (!args.answers || !args.papers) throw new Error('reuse 需要 answers 与 papers。')
-        argv = py('reuse_answers.py', ['--answers', args.answers, '--papers', args.papers,
-          ...(args.out ? ['--out', args.out] : [])])
+        // 结果写到文件，不把整份答案 JSON 打到 stdout（那会进模型上下文）
+        out = args.out || join(config.dataDir, 'exports', `reuse-${Date.now()}.json`)
+        argv = py('reuse_answers.py', ['--answers', args.answers, '--papers', args.papers, '--out', out])
       }
 
       const writes = args.action === 'save' && (args.submit || args.redo)
-      return startJob({
+      const started = await startJob({
         exec,
         argv,
         label: `作业流水线 ${args.action}`,
         kind: 'zhs-paper',
         approvalReason: writes ? '会重置或提交作业，影响平台成绩。' : undefined,
       })
+      return out ? { ...started, out } : started
     },
   })
 
@@ -393,7 +402,7 @@ export function apply(ctx, rawConfig = {}) {
 
   ctx.tools.register({
     name: TOOL.fetch,
-    description: '获取课程数据（课程列表 / 作业列表），用于查看当前账号有哪些课和待办作业。',
+    description: '拉取课程列表与作业列表。',
     parameters: {
       type: 'object',
       properties: {
@@ -415,7 +424,7 @@ export function apply(ctx, rawConfig = {}) {
 
   ctx.tools.register({
     name: TOOL.cache,
-    description: '题库缓存管理：export 把某门课的题目缓存导出为 JSON，import 导入 JSON 文件。',
+    description: '题库缓存：export 导出为 JSON，import 导入 JSON 文件。',
     parameters: {
       type: 'object',
       properties: {
@@ -451,7 +460,7 @@ async function runLogin(config, { timeoutSeconds }) {
   // 后端包必须显式安装：脚本要 import zhs，而 uv run --no-project 的隔离环境里没有它。
   const argv = [
     'run', '--python', '3.13', '--no-project',
-    '--with', config.backend,
+    ...backendDependencyArgs(config.backend),
     '--with', 'pillow',
     'python', local, '--image-path', imagePath, '--workdir', config.dataDir,
     '--timeout', String(timeoutSeconds),
@@ -525,7 +534,7 @@ async function runCheck(config, url, tried) {
   const local = script.replace(/^\/(?=[A-Za-z]:)/u, '')
   const argv = [
     'run', '--python', '3.13', '--no-project',
-    '--with', config.backend,
+    ...backendDependencyArgs(config.backend),
     'python', local, '--url', url,
   ]
   const result = await runProcess(config.uvPath, argv, {
@@ -545,29 +554,7 @@ async function runCheck(config, url, tried) {
   }
   if (payload.status !== 'ok') return payload
 
-  const grades = (payload.questions ?? []).map(q => ({
-    label: q.label,
-    full: q.full,
-    got: q.score,
-    correct: q.correct,
-  }))
-  const plan = buildRedoPlan(grades, { remainingRedos: payload.remainingRedos ?? 0 })
-  const candidates = {}
-  for (const [label, texts] of Object.entries(tried)) {
-    const question = (payload.questions ?? []).find(q => q.label === label)
-    if (!question) continue
-    const options = (question.options ?? []).map(text => ({ text }))
-    candidates[label] = remainingCandidates(options, texts).map(o => o.text)
-  }
-  return {
-    status: 'ok',
-    title: payload.title,
-    score: { total: payload.total, got: payload.got, perfect: payload.total > 0 && payload.got >= payload.total },
-    plan: plan.text,
-    wrong: plan.summary.wrong,
-    questions: payload.questions,
-    candidates,
-  }
+  return compactCheckResult(payload, tried, verbose)
 }
 
 export { parseAnswer, verifyAnswer }

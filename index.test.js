@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 
 import { apply, inject } from './index.js'
-import { BACKEND, homeworkUrl, listeningArgs, runProcess } from './runner.js'
+import { BACKEND, backendArgs, backendDependencyArgs, homeworkUrl, isLocalBackend, listeningArgs, runProcess } from './runner.js'
 
 const SAMPLE = 'https://onlineexamh5new.zhihuishu.com/stuExamWeb.html#/webExamList/dohomework/1/student/work/3/4/0'
 
@@ -26,6 +26,20 @@ test('only Zhidao homework links can produce backend arguments', () => {
   ])
   assert.throws(() => listeningArgs(config, { url: SAMPLE, mode: 'submit' }))
   assert.ok(listeningArgs(config, { url: SAMPLE, mode: 'inspect', export: true }).argv.includes('--inspect'))
+})
+
+test('本地后端目录用 editable 安装，改动立即生效', () => {
+  assert.equal(isLocalBackend('D:/DSH/zhs-backend'), true)
+  assert.equal(isLocalBackend('./zhs'), true)
+  assert.equal(isLocalBackend('git+https://github.com/My-Likes/zhs.git@abc'), false)
+  assert.deepEqual(backendArgs('D:/DSH/zhs-backend', 'listen'), [
+    'run', '--python', '3.13', '--no-project', '--with-editable', 'D:/DSH/zhs-backend', 'zhs', 'listen',
+  ])
+  assert.deepEqual(backendArgs('git+https://x/y.git@1', 'listen'), [
+    'tool', 'run', '--python', '3.13', '--from', 'git+https://x/y.git@1', 'zhs', 'listen',
+  ])
+  assert.deepEqual(backendDependencyArgs('D:/DSH/zhs-backend'), ['--with-editable', 'D:/DSH/zhs-backend'])
+  assert.deepEqual(backendDependencyArgs('git+https://x/y.git@1'), ['--with', 'git+https://x/y.git@1'])
 })
 
 test('uses literal argv, preserves UTF-8 and stops when cancelled', async () => {

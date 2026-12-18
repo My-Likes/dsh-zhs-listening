@@ -43,6 +43,25 @@ def parse_url(url: str) -> dict[str, str]:
     }
 
 
+def remaining_redos(session, config, course, exam_id, item) -> int:
+    """剩余重做次数 = backNum - isMarking。"""
+    back = getattr(item, "back_num", None)
+    mark = getattr(item, "is_marking", None)
+    if back is not None:
+        return max(0, int(back) - int(mark or 0))
+    try:
+        from zhs.zhidao.homework.scanner import HomeworkScanner
+
+        for it in HomeworkScanner(session, config).scan_homework(
+            str(course.recruit_id), int(course.course_id)
+        ):
+            if str(it.exam_id) == str(exam_id):
+                return max(0, int(it.back_num) - int(it.is_marking))
+    except Exception:
+        pass
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", default="", help="作业答题页链接")
@@ -82,6 +101,7 @@ def main() -> int:
         )
         base = (detail.get("rt") or {}).get("examBase") or {}
         grades = read_grades(session, item, course, base)
+        remaining = remaining_redos(session, config, course, item.exam_id, item)
     except Exception as exc:
         print(json.dumps({"status": "error", "detail": f"读取判分失败: {exc}"}, ensure_ascii=False))
         return 1
@@ -93,8 +113,9 @@ def main() -> int:
         "total": grades["total"],
         "got": grades["got"],
         "perfect": grades["total"] > 0 and grades["got"] >= grades["total"],
+        "remainingRedos": remaining,
         "questions": grades["rows"],
-    }, ensure_ascii=False, indent=2))
+    }, ensure_ascii=False))
     return 0
 
 
