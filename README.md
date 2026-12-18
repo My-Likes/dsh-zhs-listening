@@ -52,7 +52,7 @@ zhs_login()
 $ZhsDir = Join-Path $(if ($env:DSH_HOME) { $env:DSH_HOME } else { Join-Path $HOME ".dsh" }) "zhs-listening"
 New-Item -ItemType Directory -Force $ZhsDir | Out-Null
 Set-Location $ZhsDir
-$Zhs = "git+https://github.com/My-Likes/zhs.git@7a8cb121ee2eaf73dce72afef2a0751296a57a7c"
+$Zhs = "git+https://github.com/My-Likes/zhs.git@7faf27ebe6a6828dda05e7d07d2ec15741183ee9"
 uv tool run --python 3.13 --from $Zhs zhs init
 uv tool run --python 3.13 --from $Zhs zhs login --show-in-terminal
 ```
@@ -62,7 +62,7 @@ Linux / macOS 用 `sh` 版本：
 ```sh
 zhs_dir="${DSH_HOME:-$HOME/.dsh}/zhs-listening"
 mkdir -p "$zhs_dir" && cd "$zhs_dir"
-zhs_package='git+https://github.com/My-Likes/zhs.git@7a8cb121ee2eaf73dce72afef2a0751296a57a7c'
+zhs_package='git+https://github.com/My-Likes/zhs.git@7faf27ebe6a6828dda05e7d07d2ec15741183ee9'
 uv tool run --python 3.13 --from "$zhs_package" zhs init
 uv tool run --python 3.13 --from "$zhs_package" zhs login --show-in-terminal
 ```
@@ -364,7 +364,10 @@ zhs_listening_check({ url: "...", verbose: true })
 
 `backend` 指向本地源码目录时，插件用 `uv run --with-editable` 调用，改动立即生效；
 指向 Git 提交时用 `uv tool run --from`，可复现，但 `uv` 会缓存已构建的环境，
-改后端源码不会生效。
+改后端源码不会生效（要等新提交，或临时改用本地目录）。
+
+当前固定的提交（`7faf27e`）已包含后端的省 token 改动：转写/答案按内容哈希缓存、
+`max_tokens=400` 限制和精简后的提示词。
 
 ## 常见问题
 

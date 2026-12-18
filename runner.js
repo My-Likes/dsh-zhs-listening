@@ -10,7 +10,7 @@ import { join, resolve } from 'node:path'
  * 2. 环境变量 ZHS_BACKEND
  * 3. 默认指向固定提交的上游仓库，保证可复现
  */
-export const DEFAULT_BACKEND = 'git+https://github.com/My-Likes/zhs.git@7a8cb121ee2eaf73dce72afef2a0751296a57a7c'
+export const DEFAULT_BACKEND = 'git+https://github.com/My-Likes/zhs.git@7faf27ebe6a6828dda05e7d07d2ec15741183ee9'
 export const BACKEND = process.env.ZHS_BACKEND || DEFAULT_BACKEND
 
 const HOMEWORK_ROUTE = /^#\/webExamList\/dohomework\/(?:[^/?#]+\/){4}[^/?#]+(?:\/[^/?#]+)?\/?$/u
