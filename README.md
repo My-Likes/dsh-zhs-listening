@@ -52,7 +52,7 @@ zhs_login()
 $ZhsDir = Join-Path $(if ($env:DSH_HOME) { $env:DSH_HOME } else { Join-Path $HOME ".dsh" }) "zhs-listening"
 New-Item -ItemType Directory -Force $ZhsDir | Out-Null
 Set-Location $ZhsDir
-$Zhs = "git+https://github.com/My-Likes/zhs.git@7faf27ebe6a6828dda05e7d07d2ec15741183ee9"
+$Zhs = "git+https://github.com/My-Likes/zhs.git@12b794b738b4d98385a52c471e3dd0e88537c248"
 uv tool run --python 3.13 --from $Zhs zhs init
 uv tool run --python 3.13 --from $Zhs zhs login --show-in-terminal
 ```
@@ -62,7 +62,7 @@ Linux / macOS 用 `sh` 版本：
 ```sh
 zhs_dir="${DSH_HOME:-$HOME/.dsh}/zhs-listening"
 mkdir -p "$zhs_dir" && cd "$zhs_dir"
-zhs_package='git+https://github.com/My-Likes/zhs.git@7faf27ebe6a6828dda05e7d07d2ec15741183ee9'
+zhs_package='git+https://github.com/My-Likes/zhs.git@12b794b738b4d98385a52c471e3dd0e88537c248'
 uv tool run --python 3.13 --from "$zhs_package" zhs init
 uv tool run --python 3.13 --from "$zhs_package" zhs login --show-in-terminal
 ```
@@ -366,8 +366,15 @@ zhs_listening_check({ url: "...", verbose: true })
 指向 Git 提交时用 `uv tool run --from`，可复现，但 `uv` 会缓存已构建的环境，
 改后端源码不会生效（要等新提交，或临时改用本地目录）。
 
-当前固定的提交（`7faf27e`）已包含后端的省 token 改动：转写/答案按内容哈希缓存、
-`max_tokens=400` 限制和精简后的提示词。
+当前固定的提交（`12b794b`）在省 token 改动（转写/答案按内容哈希缓存、`max_tokens=400`、
+精简提示词）之上，补齐了考试实战里暴露的几处问题：
+
+- 已开考但未到个人截止时间的考试会被处理（原先一经开考就被排除）
+- 已完成考试用 `flag=2` 查询（`flag=0` 服务端固定返回空）
+- `doExam` 返回 `msg=3` 时自动获取并识别开考验证码，通过后重新取卷
+- 阅读材料题（无音频）不再误入听力分支；带材料音频的复合题按听力处理
+
+交卷后平台会关闭试卷查看，只能取到总分与本人作答，拿不到逐题对错。
 
 ## 常见问题
 

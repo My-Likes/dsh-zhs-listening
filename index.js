@@ -289,9 +289,11 @@ export function apply(ctx, rawConfig = {}) {
     },
     output,
     async execute(args, exec) {
+      const argv = examArgs(args)
+      if (config.transcriptionModel) argv.push('--transcription-model', config.transcriptionModel)
       return startJob({
         exec,
-        argv: backendArgs(config.backend, ...examArgs(args)),
+        argv: backendArgs(config.backend, ...argv),
         label: '知到考试',
         kind: 'zhs-exam',
         approvalReason: needsApproval('exam', args) ? '答题后会直接交卷，交卷不可撤销。' : undefined,
