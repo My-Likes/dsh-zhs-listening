@@ -127,17 +127,35 @@ function terminate(child) {
   child.once('close', () => clearTimeout(deadline))
 }
 
-export function runProcess(executable, argv, { cwd, signal, onOutput, onStderr, fullOutput = false } = {}) {
+// uv 及依赖安装进程也不应继承登录凭据。
+export function childEnvironment() {
+  const env = { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' }
+  for (const key of Object.keys(env)) {
+    if (/^ZHS_LOGIN_(ACCOUNT|PASSWORD)$/iu.test(key)) delete env[key]
+  }
+  return env
+}
+
+export function runProcess(executable, argv, {
+  cwd, signal, onOutput, onStderr, fullOutput = false, input,
+} = {}) {
   return new Promise((resolveResult, reject) => {
     signal?.throwIfAborted()
     const child = spawn(executable, argv, {
       cwd,
       shell: false,
       detached: process.platform !== 'win32',
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
       windowsHide: true,
-      env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' },
+      env: childEnvironment(),
     })
+    if (input !== undefined) {
+      child.stdin.once('error', error => {
+        // 子进程可能在启动阶段就退出，交由 close 回调报告失败。
+        if (error.code !== 'EPIPE') reject(error)
+      })
+      child.stdin.end(input)
+    }
     let stdout = ''
     let stderr = ''
     const abort = () => terminate(child)

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { backendArgs, backendDependencyArgs, listeningArgs, readConfig, runListening, runProcess, status } from './runner.js'
 import { compactCheckResult } from './lib/grade.js'
 import { debugFilter } from './lib/logs.js'
-import { runLogin } from './lib/login.js'
+import { LOGIN_METHODS, runLogin } from './lib/login.js'
 import { parseAnswer, verifyAnswer } from './lib/answer.js'
 import { toWav, transcribeWavs } from './lib/local-asr.js'
 import {
@@ -120,11 +120,12 @@ export function apply(ctx, rawConfig = {}) {
 
   ctx.tools.register({
     name: TOOL.login,
-    description: '扫码登录知到。二维码生成后立即返回图片路径，扫码后用 zhs_listening_status 查看 login 状态。',
+    description: '知到登录。qr 扫码（默认），session 验证本地会话，auto 优先复用会话，password 仅使用本机凭据。不要在对话中提供密码或 Cookie。',
     parameters: {
       type: 'object',
       properties: {
-        timeoutSeconds: { type: 'integer', minimum: 30, maximum: 600, description: '等待扫码的秒数，默认 180' },
+        method: { type: 'string', enum: LOGIN_METHODS, description: 'auto 在会话缺失或失效时转为扫码，不尝试密码。' },
+        timeoutSeconds: { type: 'integer', minimum: 30, maximum: 600, description: '等待登录的秒数，扫码从二维码生成开始计时，默认 180' },
       },
       additionalProperties: false,
     },
@@ -132,7 +133,7 @@ export function apply(ctx, rawConfig = {}) {
     async execute(args) {
       if (running) throw new Error('已有知到任务在运行。请等待结束后再开始。')
       const controller = new AbortController()
-      const { ready, done } = runLogin(config, args.timeoutSeconds ?? 180, controller.signal, state => {
+      const { ready, done } = runLogin(config, args, controller.signal, state => {
         login = state
       })
       running = controller

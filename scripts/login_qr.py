@@ -1,20 +1,11 @@
-"""扫码登录：生成二维码、等待确认、保存 cookie。
+"""知到登录入口。保留 login_qr.py 文件名和原有扫码调用方式。
 
-由插件以子进程方式调用，输出 JSON 事件到 stdout（每行一个），便于宿主实时读取进度。
+--method qr        扫码登录（默认）
+--method session   仅校验本地会话
+--method auto      本地会话缺失或失效时改为扫码
+--method password  使用本机配置，单次登录
 
-注意：zhs 后端把数据目录写成相对路径 `.zhs`（见 zhs/utils/path.py），
-所以必须在运行目录里执行，否则 cookie 会存到错误位置。脚本用 --workdir 显式切换。
-
-用法：
-    python login_qr.py --image-path <二维码保存路径> --workdir <运行目录> [--timeout 180]
-
-输出（逐行 JSON）：
-    {"event": "qr", "path": "..."}        二维码已生成
-    {"event": "scanned"}                  已扫码，等待确认
-    {"event": "ok"}                       登录成功，cookie 已保存
-    {"event": "expired"}                  二维码过期
-    {"event": "timeout"}                  等待超时
-    {"event": "error", "detail": "..."}   出错
+输出仅含状态、固定错误标识和二维码路径。凭据不经命令行或事件传递。
 """
 
 from __future__ import annotations
@@ -49,9 +40,46 @@ def emit(payload: dict) -> None:
     print(json.dumps(payload, ensure_ascii=False), flush=True)
 
 
+def check_session(config) -> str:
+    from zhs.api.session_auth import SessionStatus, verify_session
+    from zhs.cli.bootstrap import try_restore_cookies
+
+    # 验证使用独立 session，扫码时不携带失效的旧 Cookie。
+    session = ZhsSession(config)
+    if not try_restore_cookies(session, config):
+        return "session_missing"
+    status = verify_session(session)
+    if status is SessionStatus.OK:
+        return "restored"
+    if status is SessionStatus.EXPIRED:
+        return "session_expired"
+    return "session_unavailable"
+
+
+def password_credentials(config, from_stdin):
+    from zhs.login import SecretPassword
+
+    # 不能把环境变量中的账号与配置文件中另一个账号的密码混用。
+    if from_stdin:
+        try:
+            pair = json.load(sys.stdin)
+        except ValueError:
+            return None
+        if not isinstance(pair, dict):
+            return None
+        account, password = pair.get("account"), pair.get("password")
+    else:
+        account, password = config.login.account, config.login.password
+    if not isinstance(account, str) or not account.strip() or not isinstance(password, str) or not password:
+        return None
+    return account.strip(), SecretPassword(password)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--image-path", required=True, help="二维码 PNG 保存路径")
+    parser.add_argument("--method", choices=["qr", "session", "auto", "password"], default="qr")
+    parser.add_argument("--credentials-stdin", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--image-path", default="login-qr.png", help="二维码 PNG 保存路径")
     parser.add_argument("--workdir", default="", help="运行目录（含 .zhs/），为空则用当前目录")
     parser.add_argument("--timeout", type=int, default=None, help="独立运行时的登录超时秒数，插件由宿主管理超时")
     args = parser.parse_args()
@@ -64,13 +92,32 @@ def main() -> int:
         os.chdir(workdir)
 
     image_path = Path(args.image_path)
-    image_path.parent.mkdir(parents=True, exist_ok=True)
 
     manager_config = ConfigManager()
     config = manager_config.load()
     if not config.save_cookies:
         emit({"event": "error", "reason": "save_disabled"})
         return 1
+    if args.method in ("session", "auto"):
+        try:
+            status = check_session(config)
+        except Exception:
+            status = "session_unavailable"
+        if status == "restored":
+            emit({"event": "restored"})
+            return 0
+        if args.method == "session" or status == "session_unavailable":
+            emit({"event": "error", "reason": status})
+            return 1
+
+    credentials = None
+    if args.method == "password":
+        credentials = password_credentials(config, args.credentials_stdin)
+        if credentials is None:
+            emit({"event": "error", "reason": "credentials_missing"})
+            return 1
+    else:
+        image_path.parent.mkdir(parents=True, exist_ok=True)
     if not manager_config.config_path.exists():
         manager_config.save(config)
     session = ZhsSession(config)
@@ -84,6 +131,8 @@ def main() -> int:
         emit({"event": "scanned"})
 
     def login():
+        if credentials is not None:
+            return manager.login_with_password(*credentials)
         return manager.login_with_qr(on_qr, image_path=str(image_path), on_scanned=on_scanned)
 
     try:
@@ -104,6 +153,9 @@ def main() -> int:
         emit({"event": "timeout"})
         return 1
     except LoginFailed as exc:
+        if args.method == "password":
+            emit({"event": "error", "reason": "password_failed"})
+            return 1
         message = str(exc)
         if "过期" in message or "expired" in message.lower():
             emit({"event": "expired"})
@@ -113,7 +165,8 @@ def main() -> int:
             emit({"event": "error"})
         return 1
     except Exception:  # pragma: no cover
-        emit({"event": "error", "detail": "登录失败"})
+        reason = "password_failed" if args.method == "password" else "login_failed"
+        emit({"event": "error", "reason": reason})
         return 1
 
     if not result.success:

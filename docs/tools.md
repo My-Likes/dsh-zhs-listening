@@ -7,7 +7,7 @@
 | 工具 | 对应后端 | 写平台数据 | 需要审批 | 说明 |
 | --- | --- | --- | --- | --- |
 | `zhs_listening_status` | — | 否 | 否 | 环境与登录自检 |
-| `zhs_login` | `login` | 否 | 否 | 扫码登录，立即返回二维码图片路径 |
+| `zhs_login` | `login` | 否 | 否 | 扫码、密码登录、复用本地会话 |
 | `zhs_play` | `play` | 上报进度 | 是 | 刷视频 |
 | `zhs_homework` | `homework` | 提交或重做 | 是 | 自动做作业 |
 | `zhs_exam` | `exam` | 开考、保存或交卷 | 是 | 课程考试 |
@@ -37,15 +37,34 @@
 
 ### zhs_login
 
-二维码生成后，`zhs_login()` 立即返回 `status: "qr"` 和 `qrImagePath`。在手机上扫码确认后查看 `zhs_listening_status().login`。可设置 `timeoutSeconds`，从第一张二维码生成起等待 30 至 600 秒，默认 180 秒。Cookie 和指纹仅在本地处理。
+只接受 `method` 和 `timeoutSeconds`。请勿在工具参数或对话中提供账号、密码、Cookie。
+
+| method | 行为 |
+| --- | --- |
+| `qr`（默认） | 生成二维码后立即返回 `status: "qr"` 和 `qrImagePath`。在手机上扫码确认后查看 `zhs_listening_status().login` |
+| `session` | 读取运行目录下的 `.zhs/cookies.json` 并在线验证，仅检查，不写入 |
+| `auto` | 会话有效时返回 `status: "ok", method: "session"`。本地会话缺失或失效时使用新的扫码会话。遇到网络故障时停止 |
+| `password` | 用本机凭据登录一次。失败后不自动重试，不切换账号 |
+
+`timeoutSeconds` 可设为 30 至 600 秒，默认 180 秒。扫码模式在首张二维码生成时重新开始计时。
+`zhs_listening_status` 显示最近一次登录操作的状态和本地文件是否存在。需要实时验证时请调用 `zhs_login({ method: "session" })`。
+
+密码来源按以下顺序选择。
+
+1. DSH 服务环境变量 `ZHS_LOGIN_ACCOUNT` 和 `ZHS_LOGIN_PASSWORD`，必须成对设置。插件通过标准输入将它们送到登录脚本，启动子进程时移除这两个环境变量。
+2. 两个变量都未设置时，读取本机 `.zhs/config.toml` 的 `[login]` 段中的 `account` 和 `password`。文件为明文，请妥善保管。
+
+密码模式仍需满足后端的验证码验证要求，遇到限制可改用扫码。保存登录态需要后端启用 `save_cookies`（默认已启用）。
 
 | login.status | 含义 |
 | --- | --- |
 | `starting` | 正在准备登录 |
 | `qr` | 当前二维码已就绪 |
 | `scanned` | 已扫码，待确认 |
-| `ok` | 登录成功，cookie 已保存 |
-| `expired` | 二维码过期，重新调用即可 |
+| `ok` | 已验证旧会话，或新登录的 Cookie 已保存 |
+| `missing` | 未找到可用的本地登录文件 |
+| `unavailable` | 会话验证服务暂不可用，请稍后重试 |
+| `expired` | 会话或二维码过期，请重新登录 |
 | `timeout` | 等待超时，或已扫码但未确认 |
 | `error` | 登录失败，`detail` 里有原因 |
 

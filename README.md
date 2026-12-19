@@ -11,7 +11,7 @@
 
 | 能力 | 工具 | 说明 |
 | --- | --- | --- |
-| 登录 | `zhs_login` | 扫码登录，立即返回二维码图片路径 |
+| 登录 | `zhs_login` | 扫码、密码登录、在线验证与复用本地会话 |
 | 验证码 | `zhs_captcha` | 开启滑块自动过码，避免提交频繁被拦 |
 | 刷课 | `zhs_play` | 知到 / Hike / AI 课程，支持倍速、时长限制、选学资源 |
 | 做作业 | `zhs_homework` | 自动答题，可按阈值重做 |
@@ -38,13 +38,20 @@ npx -y @deepseek-ai/dsh@0.2.2-rc.5 plugin --profile web add github:My-Likes/dsh-
 
 ### 2. 登录
 
-在 DSH 里直接调用 `zhs_login`：
+日常使用推荐 `zhs_login({ method: "auto" })`。它先在线验证已有会话。有可用会话时直接返回 `ok`，缺失或过期时才会生成二维码。如果验证服务暂时不可用，插件会保留原会话并提示稍后重试。
 
-```
-zhs_login()
-```
+| 调用 | 适用场景 |
+| --- | --- |
+| `zhs_login()` 或 `zhs_login({ method: "qr" })` | 首次登录、重新扫码或切换账号 |
+| `zhs_login({ method: "auto" })` | 优先复用有效会话，必要时扫码。不会尝试密码 |
+| `zhs_login({ method: "session" })` | 只检查本机保存的会话是否有效，不扫码、不改写登录文件 |
+| `zhs_login({ method: "password" })` | 使用本机配置的账号密码尝试一次登录 |
 
-二维码生成后工具立即返回 `qrImagePath`。用知到 APP 扫码确认，再调用 `zhs_listening_status()` 查看 `login.status`。只有收到 `ok` 才表示本次登录已保存。首次登录会创建运行目录和缺失的默认配置。
+**扫码时**，工具生成二维码后立即返回 `qrImagePath`。用知到 APP 扫码确认，再调用 `zhs_listening_status()` 查看 `login.status`。出现 `ok` 表示成功。若需要检查之前保存的会话是否依然有效，使用 `session`。
+
+**密码登录时**，在运行 DSH 的机器上通过本地密钥管理器为服务设置 `ZHS_LOGIN_ACCOUNT` 和 `ZHS_LOGIN_PASSWORD`，重启服务后调用密码模式。不要在聊天里发送账号、密码或 Cookie。两个变量都未设置时，插件读取本机 `.zhs/config.toml` 的 `[login]` 段中的 `account` 和 `password`。配置文件以明文保存密码，请限制访问权限并避免提交到 Git。仅设置一个变量会报错，避免混用两个账号的凭据。
+
+密码登录依赖固定版本后端的验证码验证能力。若当前环境不满足平台验证要求，请改用扫码。插件的 `auto` 选项与后端的 `[login].auto_login` 独立，无需打开后者。
 
 也可以手动在终端登录：
 
@@ -67,7 +74,7 @@ uv tool run --python 3.13 --from "$zhs_package" zhs init
 uv tool run --python 3.13 --from "$zhs_package" zhs login --show-in-terminal
 ```
 
-> **登录态通常只有十几小时。** 过期后任何工具都会报 `CAS SSO 认证失败`，重新调用 `zhs_login` 即可。
+> 如果出现 `CAS SSO 认证失败`，请重新扫码。无需先删除本地登录文件。
 
 ### 3. 配置 AI
 
@@ -322,7 +329,7 @@ uv run --python 3.13 --no-project --with <backend> python scripts/check_homework
 | `reuse_answers.py` | 复用旧答案 |
 | `transcribe_dir.py` | 批量本地转写 |
 | `enable_captcha.py` | 写验证码配置 |
-| `login_qr.py` | 扫码登录 |
+| `login_qr.py` | 扫码、密码登录和在线会话校验 |
 
 ## 省 token 设计
 

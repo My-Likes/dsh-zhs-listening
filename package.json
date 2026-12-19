@@ -1,7 +1,7 @@
 {
   "name": "dsh-zhs-listening",
   "version": "0.5.0",
-  "description": "DeepSeek Harness toolkit for Zhihuishu/Zhidao: QR login, play videos, do homework, take exams, manage question cache, and answer listening homework with transcribed evidence",
+  "description": "DeepSeek Harness toolkit for Zhihuishu/Zhidao: QR and password login, session validation, play videos, do homework, take exams, manage question cache, and answer listening homework with transcribed evidence",
   "type": "module",
   "main": "index.js",
   "exports": {
