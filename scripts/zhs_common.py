@@ -121,7 +121,7 @@ def fetch_paper(session, item, course, school_id: str) -> dict:
     return (detail.get("rt") or {}).get("examBase") or {}
 
 
-def read_grades(session, item, course, base: dict, school_id: str) -> dict[str, Any]:
+def read_grades(session, item, course, base: dict, school_id: str, *, wrong_only: bool = False) -> dict[str, Any]:
     """读逐题判分。getStuAnswerInfo 是唯一能拿到分数的接口。"""
     rows = flatten(base.get("workExamParts") or [])
     qids = [int(r["node"]["id"]) for r in rows if r["node"].get("id")]
@@ -140,13 +140,16 @@ def read_grades(session, item, course, base: dict, school_id: str) -> dict[str, 
         score = float(record.get("score") or 0)
         total += full
         got += score
+        correct = full > 0 and score >= full
+        if wrong_only and correct:
+            continue
         opts = options_of(node)
         submitted_id = str(record.get("answer") or "")
         result.append({
             "label": row["label"],
             "full": full,
             "got": score,
-            "correct": full > 0 and score >= full,
+            "correct": correct,
             "submitted": next((o["text"] for o in opts if o["id"] == submitted_id), ""),
             "options": [o["text"] for o in opts],
         })

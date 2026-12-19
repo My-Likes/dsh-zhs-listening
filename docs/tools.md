@@ -249,9 +249,9 @@ zhs_listening_check({
 
 ## Token 开销
 
-工具输出默认用紧凑 JSON（无缩进），`zhs_listening_check` 默认只给摘要和错题；
-进度输出里 loguru 的 `DEBUG` 行会被过滤，`job_output` 单次上限从 24 KB 降到 10 KB。
-工具描述也做了精简，减少每轮请求的系统提示。
+工具和作业脚本的进度报告使用紧凑 JSON，导出文件保留缩进。`zhs_listening_check` 默认只给摘要和错题，`verbose: true` 返回逐题明细。`job_output` 的输出上限仍为 10,000 字节。
+
+默认过滤 loguru 的 `DEBUG` 行，精简知到 `INFO` 行的时间、模块和行号，保留正文、警告和错误。需要排查日志来源时，在插件配置中设置 `compactLogs: false` 即可保留原始 `INFO` 前缀。
 
 模型 API 侧的省 token：
 

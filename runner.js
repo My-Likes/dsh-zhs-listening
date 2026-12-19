@@ -25,6 +25,7 @@ export function readConfig(raw = {}) {
   const dataDir = resolve(raw.dataDir || join(home, 'zhs-listening'))
   return {
     dataDir,
+    compactLogs: raw.compactLogs !== false,
     backend: raw.backend || BACKEND,
     uvPath: raw.uvPath || 'uv',
     transcriptionModel: raw.transcriptionModel || '',

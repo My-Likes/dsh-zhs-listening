@@ -9,7 +9,7 @@
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
-  "files": ["index.js", "runner.js", "lib", "scripts", "cordis.patch.yml", "README.md", "docs", "LICENSE"],
+  "files": ["index.js", "runner.js", "lib", "scripts/*.py", "cordis.patch.yml", "README.md", "docs", "LICENSE"],
   "keywords": ["dsh", "dsh-plugin", "deepseek-harness", "zhihuishu", "zhidao", "listening", "whisper"],
   "engines": {
     "node": ">=24.9.0",

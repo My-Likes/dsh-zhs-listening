@@ -133,7 +133,7 @@ def main() -> int:
             print(f"{name} 处理失败，已停止后续操作。", file=sys.stderr)
             break
 
-    print(json.dumps(report, ensure_ascii=False, indent=2))
+    print(json.dumps(report, ensure_ascii=False, separators=(",", ":")))
     return int(any("error" in entry or entry["skipped"] for entry in report))
 
 

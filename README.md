@@ -227,6 +227,7 @@ zhs_listening_transcribe({ files: ["C:/path/audio-01.mp3"] })
 | `asrDir` | `<dataDir>/asr` | 本地模型与临时 WAV |
 | `asrModel` | `small.en` | whisper 模型规格 |
 | `qrImageDir` | `<dataDir>` | 登录二维码保存目录（沙箱写不了运行目录时改到工作区） |
+| `compactLogs` | `true` | 精简普通 INFO 前缀。设为 `false` 可查看原始时间和来源 |
 | `timeoutSeconds` | 900 | 单次任务超时，30-3600 |
 
 **如果你的网关不提供 `/audio/transcriptions`**，指定一个支持音频输入的聊天模型即可，后端会自动回退：
@@ -339,18 +340,22 @@ uv run --python 3.13 --no-project --with <backend> python scripts/check_homework
 
 | 做法 | 效果 |
 | --- | --- |
-| 工具输出用紧凑 JSON（去掉缩进） | 同一份结果省掉约 20-30% 的空白字符 |
+| 工具输出和作业脚本的进度报告使用紧凑 JSON | 保留所有字段。导出的 JSON 文件仍保留缩进 |
 | `zhs_listening_check` 默认只回摘要 + 错题明细 | 满分作业不再把每题选项都送回模型 |
 | `job_output` 单次上限 24 KB → 10 KB | 长任务不会把整段日志灌进上下文 |
-| 过滤 loguru 的 `DEBUG` 行 | 这些行只有轮询序号，没有信息量 |
+| 过滤 `DEBUG`，精简知到 `INFO` 日志前缀 | 保留消息正文、警告和错误。排查时可设置 `compactLogs: false` |
 | `zhs_paper` 的 reuse 结果写入文件 | 不再把整份答案 JSON 打到 stdout |
 | 工具描述精简 | 工具定义常驻系统提示，缩短即省每轮开销 |
 
-需要完整明细时显式要：
+默认判分会先统计整卷成绩，再由 Python 只传错题明细给插件。传入 `tried` 或 `verbose: true` 时仍读取所有题目，确保可查已答对题的选项。需要完整明细时可调用
 
 ```
 zhs_listening_check({ url: "...", verbose: true })
 ```
+
+### 本地处理
+
+`zhs_paper` 的 `reuse` 仅需 Python 标准库。uv 已有 Python 3.13 时可以离线复用答案。`zhs_listening_transcribe` 在同一批内只识别一次字节相同的 WAV，每个输入仍有独立结果路径和对应文本。不同批次不复用识别结果。
 
 ### 模型 API
 

@@ -10,6 +10,10 @@ import { LOGIN_METHODS, runLogin } from './lib/login.js'
 import { parseAnswer, verifyAnswer } from './lib/answer.js'
 import { toWav, transcribeWavs } from './lib/local-asr.js'
 import {
+  CACHE_TYPES,
+  COURSE_TYPES,
+  FETCH_TYPES,
+  HOMEWORK_TYPES,
   cacheExportArgs,
   cacheImportArgs,
   examArgs,
@@ -38,6 +42,17 @@ const TOOL = {
   cache: 'zhs_cache',
   captcha: 'zhs_captcha',
   paper: 'zhs_paper',
+}
+
+// 保持插件参数和命令行校验使用同一组枚举。
+function targetProperties(urlDescription, types = HOMEWORK_TYPES) {
+  return {
+    courses: { type: 'array', items: { type: 'integer' }, description: '课程ID' },
+    url: { type: 'string', description: urlDescription },
+    type: { type: 'string', enum: [...types] },
+    aiCourse: { type: 'integer', description: '与aiClass同传' },
+    aiClass: { type: 'integer' },
+  }
 }
 
 const output = {
@@ -86,7 +101,7 @@ export function apply(ctx, rawConfig = {}) {
         // 后端的答题进度主要走 stderr（loguru 控制台），必须一并接出来，
         // 否则宿主只能看到 stdout 的空行，表现为「看不到答题情况」。
         // DEBUG 行是噪声，不进 job 输出，省 token。
-        const stderr = debugFilter()
+        const stderr = debugFilter({ compact: config.compactLogs })
         const done = runListening(config, { argv }, controller.signal, chunk => {
           job.append(chunk, { channel: 'stdout' })
         }, chunk => {
@@ -110,7 +125,7 @@ export function apply(ctx, rawConfig = {}) {
 
   ctx.tools.register({
     name: TOOL.status,
-    description: '知到环境自检：运行目录、uv、配置、登录态、本地转写环境、当前任务状态。',
+    description: '知到环境、登录及任务状态。',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
     output,
     async execute() {
@@ -120,12 +135,12 @@ export function apply(ctx, rawConfig = {}) {
 
   ctx.tools.register({
     name: TOOL.login,
-    description: '知到登录。qr 扫码（默认），session 验证本地会话，auto 优先复用会话，password 仅使用本机凭据。不要在对话中提供密码或 Cookie。',
+    description: '知到登录。勿在对话中传密码或Cookie。',
     parameters: {
       type: 'object',
       properties: {
-        method: { type: 'string', enum: LOGIN_METHODS, description: 'auto 在会话缺失或失效时转为扫码，不尝试密码。' },
-        timeoutSeconds: { type: 'integer', minimum: 30, maximum: 600, description: '等待登录的秒数，扫码从二维码生成开始计时，默认 180' },
+        method: { type: 'string', enum: LOGIN_METHODS, description: '默认qr扫码，session验会话，auto失效转扫码，password用本机凭据' },
+        timeoutSeconds: { type: 'integer', minimum: 30, maximum: 600, description: '默认180秒' },
       },
       additionalProperties: false,
     },
@@ -148,13 +163,13 @@ export function apply(ctx, rawConfig = {}) {
 
   ctx.tools.register({
     name: TOOL.run,
-    description: '处理一份知到听力作业：inspect 读题与音频；preview 转写并给答案依据；draft 经确认后存草稿。返回 jobId，用 job_output 看进度。',
+    description: '听力作业。inspect读题，preview转写并给依据（默认），draft审批后暂存。用job_output查进度。',
     parameters: {
       type: 'object',
       properties: {
-        url: { type: 'string', description: '从已登录的知到网页版复制的作业答题页链接' },
-        mode: { type: 'string', enum: ['inspect', 'preview', 'draft'], description: '默认为 preview' },
-        export: { type: 'boolean', description: '导出 questions.json 和音频文件到运行目录' },
+        url: { type: 'string', description: '作业答题页链接' },
+        mode: { type: 'string', enum: ['inspect', 'preview', 'draft'] },
+        export: { type: 'boolean', description: '导出题目JSON和音频' },
       },
       required: ['url'],
       additionalProperties: false,
@@ -174,17 +189,17 @@ export function apply(ctx, rawConfig = {}) {
 
   ctx.tools.register({
     name: TOOL.check,
-    description: '读逐题判分：得分、错题、剩余重做机会。传 tried 可给出排除法剩余候选；verbose 返回完整明细。',
+    description: '查得分、错题及剩余次数。传tried可查剩余选项。',
     parameters: {
       type: 'object',
       properties: {
         url: { type: 'string', description: '作业答题页链接' },
         tried: {
           type: 'object',
-          description: '可选：{ 题号: ["已试过的选项内容", ...] }',
+          description: '题号映射到已试选项文本列表',
           additionalProperties: { type: 'array', items: { type: 'string' } },
         },
-        verbose: { type: 'boolean', description: '返回完整逐题明细（默认只给摘要和错题）' },
+        verbose: { type: 'boolean', description: '附全部题目明细' },
       },
       required: ['url'],
       additionalProperties: false,
@@ -197,12 +212,12 @@ export function apply(ctx, rawConfig = {}) {
 
   ctx.tools.register({
     name: TOOL.transcribe,
-    description: '本地 faster-whisper 转写音频（云端不可用时兜底）；自动转 16kHz 单声道 WAV。',
+    description: '本地Whisper转写，自动转WAV。',
     parameters: {
       type: 'object',
       properties: {
-        files: { type: 'array', items: { type: 'string' }, description: '本机音频文件绝对路径列表' },
-        model: { type: 'string', description: 'whisper 模型规格，默认用配置里的 asrModel' },
+        files: { type: 'array', items: { type: 'string' }, description: '音频绝对路径' },
+        model: { type: 'string', description: '默认用asrModel' },
       },
       required: ['files'],
       additionalProperties: false,
@@ -226,19 +241,15 @@ export function apply(ctx, rawConfig = {}) {
 
   ctx.tools.register({
     name: TOOL.play,
-    description: '播放知到/Hike/AI 课程视频并上报进度，需审批。用 courses、url 或 aiCourse+aiClass 指定课程。返回 jobId。',
+    description: '播放课程并上报进度，需审批。课程ID、链接或AI参数三选一。',
     parameters: {
       type: 'object',
       properties: {
-        courses: { type: 'array', items: { type: 'integer' }, description: '课程 ID 列表' },
-        url: { type: 'string', description: '课程页链接，自动解析课程 ID' },
-        type: { type: 'string', enum: ['zhidao', 'hike', 'ai', 'auto'], description: '课程类型，默认 auto' },
-        aiCourse: { type: 'integer', description: 'AI 课程的 courseId' },
-        aiClass: { type: 'integer', description: 'AI 课程的 classId' },
-        speed: { type: 'number', description: '播放倍速，1 到 2' },
-        limit: { type: 'integer', description: '每门课程时间限制（分钟，0 为不限）' },
-        learnOptional: { type: 'boolean', description: 'AI 课程是否学习选学资源' },
-        proxy: { type: 'string', description: '代理地址' },
+        ...targetProperties('课程链接', COURSE_TYPES),
+        speed: { type: 'number', description: '倍速1至2' },
+        limit: { type: 'integer', description: '每课分钟数，0不限' },
+        learnOptional: { type: 'boolean', description: '包含AI选学资源' },
+        proxy: { type: 'string' },
       },
       additionalProperties: false,
     },
@@ -258,21 +269,17 @@ export function apply(ctx, rawConfig = {}) {
 
   ctx.tools.register({
     name: TOOL.homework,
-    description: '知到/AI 作业会提交并可能重做。必须传 allowSubmit: true 并通过审批。听力预览请用 zhs_listening_run。',
+    description: '作业会提交且可能重做，需allowSubmit=true及审批。预览用zhs_listening_run。',
     parameters: {
       type: 'object',
       properties: {
-        courses: { type: 'array', items: { type: 'integer' }, description: '课程 ID 列表' },
-        url: { type: 'string', description: '作业链接，自动解析' },
-        type: { type: 'string', enum: ['zhidao', 'ai', 'auto'], description: '课程类型' },
-        aiCourse: { type: 'integer', description: 'AI 课程 courseId' },
-        aiClass: { type: 'integer', description: 'AI 课程 classId' },
-        noAi: { type: 'boolean', description: '不使用 AI 模型（随机作答）' },
+        ...targetProperties('作业链接'),
+        noAi: { type: 'boolean', description: '禁用AI，随机作答' },
         noQuestionBank: { type: 'boolean', description: '不查询题库' },
-        threshold: { type: 'integer', description: '满分阈值百分比 0-100' },
-        maxSubmit: { type: 'integer', description: '后端重做上限，0 表示不额外限制重做，不能禁止提交' },
-        allowSubmit: { type: 'boolean', description: '仅 true 时允许运行，提交与重做需审批' },
-        proxy: { type: 'string', description: '代理地址' },
+        threshold: { type: 'integer', description: '阈值0至100%' },
+        maxSubmit: { type: 'integer', description: '重做上限，0不限且仍提交' },
+        allowSubmit: { type: 'boolean' },
+        proxy: { type: 'string' },
       },
       additionalProperties: false,
     },
@@ -292,18 +299,14 @@ export function apply(ctx, rawConfig = {}) {
 
   ctx.tools.register({
     name: TOOL.exam,
-    description: '考试需审批，可能开考并保存答案。仅 allowSubmit 为 true 时交卷，交卷不可撤销。',
+    description: '考试需审批，可能开考并保存。仅allowSubmit=true时交卷，不可撤销。',
     parameters: {
       type: 'object',
       properties: {
-        courses: { type: 'array', items: { type: 'integer' }, description: '课程 ID 列表' },
-        url: { type: 'string', description: '考试链接，自动解析' },
-        type: { type: 'string', enum: ['zhidao', 'ai', 'auto'], description: '课程类型' },
-        aiCourse: { type: 'integer', description: 'AI 课程 courseId' },
-        aiClass: { type: 'integer', description: 'AI 课程 classId' },
+        ...targetProperties('考试链接'),
         noQuestionBank: { type: 'boolean', description: '不查询题库' },
-        allowSubmit: { type: 'boolean', description: '答题后交卷（写操作，需审批）' },
-        proxy: { type: 'string', description: '代理地址' },
+        allowSubmit: { type: 'boolean' },
+        proxy: { type: 'string' },
       },
       additionalProperties: false,
     },
@@ -324,15 +327,15 @@ export function apply(ctx, rawConfig = {}) {
 
   ctx.tools.register({
     name: TOOL.captcha,
-    description: '配置验证码自动求解（作业提交频繁时平台弹滑块，自动识别缺口通过）。',
+    description: '配置验证码处理。',
     parameters: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['enable', 'disable'], description: 'enable 启用，disable 关闭' },
-        fp: { type: 'string', description: 'IRisk 设备指纹，约 190 字符；留空则尝试从已保存 cookie 提取' },
-        apiKey: { type: 'string', description: '点选验证码用的识图模型 Key（滑块不需要）' },
-        baseUrl: { type: 'string', description: '识图模型 Base URL' },
-        model: { type: 'string', description: '支持图片输入的模型名' },
+        action: { type: 'string', enum: ['enable', 'disable'] },
+        fp: { type: 'string', description: '设备指纹，默认读本地Cookie' },
+        apiKey: { type: 'string', description: '点选识图密钥' },
+        baseUrl: { type: 'string', description: '识图接口' },
+        model: { type: 'string', description: '识图模型' },
       },
       required: ['action'],
       additionalProperties: false,
@@ -367,20 +370,20 @@ export function apply(ctx, rawConfig = {}) {
 
   ctx.tools.register({
     name: TOOL.paper,
-    description: '作业流水线：dump 导出题目与音频；save 经审批后按选项文本保存并可选提交；reuse 复用旧答案。',
+    description: '作业dump导出题目，save审批后按文本保存，reuse复用答案。',
     parameters: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['dump', 'save', 'reuse'], description: '操作类型' },
-        course: { type: 'integer', description: 'dump/save 限定课程 ID' },
-        examId: { type: 'string', description: 'dump/save 限定作业 ID，需同时指定 name' },
-        name: { type: 'string', description: 'dump/save 时的作业名，如 第三章单元测试' },
-        answers: { type: 'string', description: 'save/reuse 的答案 JSON 路径' },
-        papers: { type: 'string', description: 'reuse 的题目 JSON 路径' },
+        action: { type: 'string', enum: ['dump', 'save', 'reuse'] },
+        course: { type: 'integer', description: 'dump/save课程ID' },
+        examId: { type: 'string', description: '作业ID，需name' },
+        name: { type: 'string', description: '作业名，dump必填，save省略则处理全部' },
+        answers: { type: 'string', description: 'save/reuse答案JSON路径' },
+        papers: { type: 'string', description: 'reuse题目JSON路径' },
         out: { type: 'string', description: '输出目录或文件' },
-        download: { type: 'boolean', description: 'dump 时是否下载音频' },
-        submit: { type: 'boolean', description: 'save 时是否提交（需审批）' },
-        redo: { type: 'boolean', description: 'save 时是否先重置（需审批）' },
+        download: { type: 'boolean', description: 'dump下载音频' },
+        submit: { type: 'boolean', description: 'save后提交' },
+        redo: { type: 'boolean', description: 'save前重置' },
       },
       required: ['action'],
       additionalProperties: false,
@@ -393,9 +396,12 @@ export function apply(ctx, rawConfig = {}) {
         if (!args.examId.trim() || !args.name?.trim()) throw new Error('指定 examId 时请同时提供作业名。')
         scope.push('--exam-id', args.examId)
       }
-      const py = (name, extra) => ['run', '--python', '3.13', '--no-project',
+      // reuse 只读本地 JSON，仅需 Python 标准库，不下载后端及其依赖。
+      const dependencies = args.action === 'reuse' ? [] : [
         ...backendDependencyArgs(config.backend), '--with', 'httpx', '--with', 'opencv-python-headless', '--with', 'numpy',
-        'python', join(scripts, name), ...extra]
+      ]
+      const py = (name, extra) => ['run', '--python', '3.13', '--no-project',
+        ...dependencies, 'python', join(scripts, name), ...extra]
 
       let argv
       let out = args.out
@@ -434,12 +440,12 @@ export function apply(ctx, rawConfig = {}) {
 
   ctx.tools.register({
     name: TOOL.fetch,
-    description: '拉取课程列表与作业列表。',
+    description: '列出课程或作业，默认全部。',
     parameters: {
       type: 'object',
       properties: {
-        type: { type: 'string', enum: ['all', 'course', 'homework'], description: '数据类型，默认 all' },
-        proxy: { type: 'string', description: '代理地址' },
+        type: { type: 'string', enum: [...FETCH_TYPES] },
+        proxy: { type: 'string' },
       },
       additionalProperties: false,
     },
@@ -456,15 +462,15 @@ export function apply(ctx, rawConfig = {}) {
 
   ctx.tools.register({
     name: TOOL.cache,
-    description: '题库缓存：export 导出为 JSON，import 导入 JSON 文件。',
+    description: '导入或导出题库JSON。',
     parameters: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['export', 'import'], description: '操作类型' },
-        course: { type: 'integer', description: 'export 时的课程 ID' },
-        type: { type: 'string', enum: ['zhidao', 'ai', 'auto'], description: 'export 时的课程类型' },
-        output: { type: 'string', description: 'export 的输出目录' },
-        files: { type: 'array', items: { type: 'string' }, description: 'import 的 JSON 文件路径' },
+        action: { type: 'string', enum: ['export', 'import'] },
+        course: { type: 'integer', description: '导出课程ID' },
+        type: { type: 'string', enum: [...CACHE_TYPES] },
+        output: { type: 'string', description: '导出目录' },
+        files: { type: 'array', items: { type: 'string' }, description: '导入文件路径' },
       },
       required: ['action'],
       additionalProperties: false,
@@ -493,6 +499,8 @@ async function runCheck(config, url, tried, verbose = false) {
     ...backendDependencyArgs(config.backend),
     'python', local, '--url', url,
   ]
+  // 只有详细模式和排除法可能需要答对题目的选项。
+  if (!verbose && !Object.keys(tried).length) argv.push('--wrong-only')
   const result = await runProcess(config.uvPath, argv, {
     cwd: config.dataDir,
     signal: AbortSignal.timeout(config.timeoutSeconds * 1000),

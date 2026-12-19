@@ -164,3 +164,50 @@ test('判分入口完整解析长 JSON，并且仅在 verbose 时附上所有题
   const verbose = await check({ url: SAMPLE, verbose: true })
   assert.equal(verbose.questions[0].options[0].length, 60000)
 })
+
+test('普通判分只取错题，提供 tried 或 verbose 时保留所有选项', async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'zhs-check-'))
+  t.after(() => rm(dataDir, { recursive: true, force: true }))
+  const tools = new Map()
+  apply({ tools: { register: t => tools.set(t.name, t) }, effect() {} }, { dataDir, uvPath: process.execPath })
+  await writeFile(join(dataDir, 'run'), `
+    const summary = process.argv.includes('--wrong-only')
+    const questions = [{label:'2', correct:false, full:1, got:0, options:['one','two']}]
+    if (!summary) questions.unshift({label:'1', correct:true, full:1, got:1, options:['a','b']})
+    console.log(JSON.stringify({status:'ok',title:summary?'brief':'full',total:2,got:1,questions}))
+  `)
+  const check = tools.get('zhs_listening_check').execute
+  const brief = await check({ url: SAMPLE })
+  assert.equal(brief.title, 'brief')
+  assert.equal(brief.got, 1)
+  const tried = await check({ url: SAMPLE, tried: { 1: ['a'] } })
+  assert.deepEqual(tried.candidates, { 1: ['b'] })
+  const full = await check({ url: SAMPLE, verbose: true })
+  assert.equal(full.questions.length, 2)
+  assert.deepEqual(brief.wrongDetails, full.wrongDetails)
+})
+
+test('本地复用答案无需拉取后端和额外依赖', async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'zhs-reuse-'))
+  t.after(() => rm(dataDir, { recursive: true, force: true }))
+  await writeFile(join(dataDir, 'run'), 'console.log(JSON.stringify(process.argv.slice(2)))')
+  const tools = new Map()
+  const chunks = []
+  let done
+  apply({
+    tools: { register: t => tools.set(t.name, t) }, effect() {},
+    jobs: { start(spec) {
+      done = spec.run({ updateProgress() {}, append: chunk => chunks.push(chunk) }).done
+      return 'reuse'
+    } },
+  }, { dataDir, uvPath: process.execPath })
+  const result = await tools.get('zhs_paper').execute(
+    { action: 'reuse', answers: 'old.json', papers: 'new.json' },
+    { agent: { id: 'test' }, callId: 'test', signal: new AbortController().signal },
+  )
+  assert.equal((await done).status, 'completed')
+  const args = JSON.parse(chunks.join(''))
+  assert.equal(args.some(v => v.startsWith('--with')), false)
+  assert.ok(args.some(v => v.endsWith('reuse_answers.py')))
+  assert.equal(args.at(-1), result.out)
+})

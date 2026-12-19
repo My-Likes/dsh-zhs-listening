@@ -183,3 +183,18 @@ def test_submission_failure_returns_nonzero(homework):
     session.homework_submit.side_effect = RuntimeError("submit failed")
     assert run({"1": "对", "2": "对"}, "--submit") != 0
     session.homework_submit.assert_called_once()
+
+
+@pytest.mark.parametrize("scores", [(1, 1), (1, 0), (0, 0)])
+def test_wrong_only_keeps_totals_and_wrong_options(homework, monkeypatch, capsys, scores):
+    session, _, _ = homework
+    session.homework_get_answer.return_value = {
+        "rt": {str(i): {"score": score, "answer": i * 10} for i, score in enumerate(scores, 1)}
+    }
+    monkeypatch.setattr(sys, "argv", ["check", "--name", "第一章"])
+    assert check_homework.main() == 0
+    expected = json.loads(capsys.readouterr().out)
+    expected["questions"] = [q for q in expected["questions"] if not q["correct"]]
+    monkeypatch.setattr(sys, "argv", ["check", "--name", "第一章", "--wrong-only"])
+    assert check_homework.main() == 0
+    assert json.loads(capsys.readouterr().out) == expected

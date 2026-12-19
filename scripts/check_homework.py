@@ -68,6 +68,7 @@ def main() -> int:
     parser.add_argument("--name", default="", help="作业名称（与 --url 二选一）")
     parser.add_argument("--course", type=int)
     parser.add_argument("--exam-id", default="")
+    parser.add_argument("--wrong-only", action="store_true", help="保留整卷总分，仅输出错题明细")
     args = parser.parse_args()
 
     if not args.url and not args.name:
@@ -102,7 +103,7 @@ def main() -> int:
             exam_id=item.exam_id, school_id=school, course_id=int(course.course_id),
         )
         base = (detail.get("rt") or {}).get("examBase") or {}
-        grades = read_grades(session, item, course, base, school)
+        grades = read_grades(session, item, course, base, school, wrong_only=args.wrong_only)
         remaining = remaining_redos(session, config, course, item.exam_id, item)
     except Exception as exc:
         print(json.dumps({"status": "error", "detail": f"读取判分失败: {exc}"}, ensure_ascii=False))
@@ -117,7 +118,7 @@ def main() -> int:
         "perfect": grades["total"] > 0 and grades["got"] >= grades["total"],
         "remainingRedos": remaining,
         "questions": grades["rows"],
-    }, ensure_ascii=False))
+    }, ensure_ascii=False, separators=(",", ":")))
     return 0
 
 

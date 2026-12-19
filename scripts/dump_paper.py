@@ -137,7 +137,7 @@ def main() -> int:
         "reused": reused,
         "failed": failed,
         "directory": str(out_dir),
-    }, ensure_ascii=False, indent=2))
+    }, ensure_ascii=False, separators=(",", ":")))
     return int(bool(failed))
 
 

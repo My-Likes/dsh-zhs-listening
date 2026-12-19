@@ -70,7 +70,8 @@ def main() -> int:
                 o.get("text") if isinstance(o, dict) else str(o)
                 for o in (question.get("options") or [])
             ]
-            hits = [o for o in options if squash(o) == squash(prev)]
+            target = squash(prev)
+            hits = [o for o in options if squash(o) == target]
             if len(hits) != 1:
                 missing.append({
                     "paper": name,
@@ -94,7 +95,7 @@ def main() -> int:
         "papers": len(result),
         "reusable": total,
         "missing": missing,
-    }, ensure_ascii=False, indent=2), file=sys.stderr)
+    }, ensure_ascii=False, separators=(",", ":")), file=sys.stderr)
 
     if not args.out:
         print(payload)
