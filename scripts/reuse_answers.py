@@ -53,7 +53,7 @@ def main() -> int:
     elif "questions" in raw:
         papers = [raw]
     else:
-        papers = [v for v in raw.values() if isinstance(v, dict)]
+        papers = [{"paper": k, **v} for k, v in raw.items() if isinstance(v, dict)]
 
     result: dict[str, dict[str, str]] = {}
     missing: list[dict] = []
@@ -70,8 +70,8 @@ def main() -> int:
                 o.get("text") if isinstance(o, dict) else str(o)
                 for o in (question.get("options") or [])
             ]
-            hit = next((o for o in options if squash(o) == squash(prev)), None)
-            if hit is None:
+            hits = [o for o in options if squash(o) == squash(prev)]
+            if len(hits) != 1:
                 missing.append({
                     "paper": name,
                     "label": label,
@@ -80,11 +80,12 @@ def main() -> int:
                     "options": options,
                 })
                 continue
-            answers[label] = hit
+            answers[label] = hits[0]
         result[name] = answers
 
     payload = json.dumps(result, ensure_ascii=False, indent=2)
     if args.out:
+        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
         Path(args.out).write_text(payload, encoding="utf-8")
 
     total = sum(len(v) for v in result.values())

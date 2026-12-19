@@ -23,7 +23,9 @@ import argparse
 import json
 import os
 import sys
+from concurrent.futures import Future
 from pathlib import Path
+from threading import Thread
 
 for candidate in (
     Path(__file__).resolve().parent.parent / "zhs" / "src",
@@ -38,8 +40,8 @@ try:
     from zhs.exceptions import LoginFailed
     from zhs.login import LoginManager
     from zhs.session import ZhsSession
-except ImportError as exc:  # pragma: no cover
-    print(json.dumps({"event": "error", "detail": f"无法导入 zhs：{exc}"}, ensure_ascii=False), flush=True)
+except ImportError:  # pragma: no cover
+    print(json.dumps({"event": "error", "detail": "无法导入 zhs"}, ensure_ascii=False), flush=True)
     raise SystemExit(1)
 
 
@@ -51,8 +53,10 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--image-path", required=True, help="二维码 PNG 保存路径")
     parser.add_argument("--workdir", default="", help="运行目录（含 .zhs/），为空则用当前目录")
-    parser.add_argument("--timeout", type=int, default=180, help="等待扫码的秒数")
+    parser.add_argument("--timeout", type=int, default=None, help="独立运行时的登录超时秒数，插件由宿主管理超时")
     args = parser.parse_args()
+    if args.timeout is not None and args.timeout <= 0:
+        parser.error("--timeout 必须为正整数")
 
     if args.workdir:
         workdir = Path(args.workdir).expanduser()
@@ -62,73 +66,69 @@ def main() -> int:
     image_path = Path(args.image_path)
     image_path.parent.mkdir(parents=True, exist_ok=True)
 
-    config = ConfigManager().load()
+    manager_config = ConfigManager()
+    config = manager_config.load()
+    if not config.save_cookies:
+        emit({"event": "error", "reason": "save_disabled"})
+        return 1
+    if not manager_config.config_path.exists():
+        manager_config.save(config)
     session = ZhsSession(config)
     manager = LoginManager(session, config)
 
-    state = {"emitted": False}
-
     def on_qr(img_bytes: bytes) -> None:
         image_path.write_bytes(img_bytes)
-        state["emitted"] = True
         emit({"event": "qr", "path": str(image_path)})
 
     def on_scanned() -> None:
         emit({"event": "scanned"})
 
+    def login():
+        return manager.login_with_qr(on_qr, image_path=str(image_path), on_scanned=on_scanned)
+
     try:
-        result = manager.login_with_qr(
-            on_qr,
-            image_path=str(image_path),
-            on_scanned=on_scanned,
-        )
+        if args.timeout is None:
+            result = login()
+        else:
+            pending = Future()
+
+            def poll():
+                try:
+                    pending.set_result(login())
+                except Exception as exc:
+                    pending.set_exception(exc)
+
+            Thread(target=poll, daemon=True).start()
+            result = pending.result(timeout=args.timeout)
+    except TimeoutError:
+        emit({"event": "timeout"})
+        return 1
     except LoginFailed as exc:
         message = str(exc)
         if "过期" in message or "expired" in message.lower():
-            emit({"event": "expired", "detail": message})
+            emit({"event": "expired"})
         elif "超时" in message or "timeout" in message.lower():
-            emit({"event": "timeout", "detail": message})
+            emit({"event": "timeout"})
         else:
-            emit({"event": "error", "detail": message})
+            emit({"event": "error"})
         return 1
-    except Exception as exc:  # pragma: no cover
-        emit({"event": "error", "detail": f"{type(exc).__name__}: {exc}"})
+    except Exception:  # pragma: no cover
+        emit({"event": "error", "detail": "登录失败"})
         return 1
 
     if not result.success:
         emit({"event": "error", "detail": "登录未成功"})
         return 1
 
-    # 登录已成功，cookie 必须落盘，否则等于白扫。
-    # 子进程可能无权写运行目录，此时把 cookie 序列化后回传，由调用方（宿主）写入。
+    # 只通过事件报告结果。凭据始终留在后端的数据目录。
     try:
-        from zhs.utils.cookie import cookies_to_list
-        serialized = cookies_to_list(result.cookies)
-    except Exception:
-        serialized = None
-
-    # 顺手把 IRisk 设备指纹（cookie gdxidpyhxdE）交回，供自动过码使用
-    fp = ""
-    try:
-        from urllib.parse import unquote
-        for item in serialized or []:
-            if item.get("name") == "gdxidpyhxdE":
-                fp = unquote(item.get("value") or "")
-                break
-    except Exception:
-        pass
-
-    try:
+        if not result.cookies:
+            raise ValueError("empty cookies")
         save_login_cookies(config, result.cookies)
-        emit({"event": "ok", "image": str(image_path), "fp": fp})
-    except Exception as exc:
-        emit({
-            "event": "ok",
-            "image": str(image_path),
-            "saveError": f"{type(exc).__name__}: {exc}",
-            "cookies": serialized,
-            "fp": fp,
-        })
+    except Exception:
+        emit({"event": "error", "reason": "save_failed"})
+        return 1
+    emit({"event": "ok"})
     return 0
 
 

@@ -11,14 +11,12 @@
 
 from __future__ import annotations
 
-import json
 import re
 import sys
 from pathlib import Path
 from typing import Any
 
 TAG = re.compile(r"<[^>]*>")
-SCHOOL_ID = "5901"
 
 
 def plain(html: str | None) -> str:
@@ -77,7 +75,7 @@ def options_of(node: dict) -> list[dict[str, str]]:
     """返回 [{id, text}]。"""
     return [
         {"id": str(o.get("id")), "text": plain(o.get("content"))}
-        for o in (node.get("questionOptions") or [])
+        for o in (node.get("questionOptions") or []) if o.get("id") not in (None, "")
     ]
 
 
@@ -88,38 +86,48 @@ def pick_option(node: dict, want_text: str) -> dict[str, str] | None:
     return hits[0] if len(hits) == 1 else None
 
 
-def find_paper(session, config, name: str, course_index: int = 0):
-    """按作业名找到列表项。"""
+def find_paper(session, config, name: str, course_id: int | None = None, exam_id: str = ""):
+    """在指定范围内精确查找，任何歧义都交由用户选择。"""
     from zhs.zhidao.course import ZhidaoCourseManager
     from zhs.zhidao.homework.scanner import HomeworkScanner
+    from zhs.zhidao.models import extract_course_id
 
-    course = ZhidaoCourseManager(session).get_course_list()[course_index]
-    items = HomeworkScanner(session, config).scan_homework(str(course.recruit_id), int(course.course_id))
-    for item in items:
-        if item.exam_name == name:
-            return item, course
-    raise RuntimeError(f"找不到作业：{name}")
+    matches = []
+    scanner = HomeworkScanner(session, config)
+    for course in ZhidaoCourseManager(session).get_course_list():
+        cid = extract_course_id(course)
+        if not cid or not course.recruit_id or (course_id is not None and course_id != cid):
+            continue
+        for item in scanner.scan_homework(str(course.recruit_id), cid):
+            if item.exam_name == name and (not exam_id or str(item.exam_id) == exam_id):
+                matches.append((item, course.model_copy(update={"course_id": cid})))
+    if not matches:
+        raise RuntimeError(f"找不到作业：{name}")
+    if len(matches) > 1:
+        choices = ", ".join(f"course={c.course_id} examId={i.exam_id}" for i, c in matches)
+        raise RuntimeError(f"存在同名作业，请指定课程和作业 ID：{choices}")
+    return matches[0]
 
 
-def fetch_paper(session, item, course) -> dict:
+def fetch_paper(session, item, course, school_id: str) -> dict:
     """取题。已提交的卷子需要先 redo 才能 doHomework。"""
     detail = session.homework_do(
         recruit_id=str(course.recruit_id),
         student_exam_id=item.id,
         exam_id=item.exam_id,
-        school_id=SCHOOL_ID,
+        school_id=school_id,
         course_id=int(course.course_id),
     )
     return (detail.get("rt") or {}).get("examBase") or {}
 
 
-def read_grades(session, item, course, base: dict) -> dict[str, Any]:
+def read_grades(session, item, course, base: dict, school_id: str) -> dict[str, Any]:
     """读逐题判分。getStuAnswerInfo 是唯一能拿到分数的接口。"""
     rows = flatten(base.get("workExamParts") or [])
     qids = [int(r["node"]["id"]) for r in rows if r["node"].get("id")]
     info = session.homework_get_answer(
         str(course.recruit_id), item.id, item.exam_id,
-        SCHOOL_ID, int(course.course_id), qids,
+        school_id, int(course.course_id), qids,
     )
     answers = info.get("rt") or {}
 

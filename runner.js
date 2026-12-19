@@ -127,7 +127,7 @@ function terminate(child) {
   child.once('close', () => clearTimeout(deadline))
 }
 
-export function runProcess(executable, argv, { cwd, signal, onOutput, onStderr } = {}) {
+export function runProcess(executable, argv, { cwd, signal, onOutput, onStderr, fullOutput = false } = {}) {
   return new Promise((resolveResult, reject) => {
     signal?.throwIfAborted()
     const child = spawn(executable, argv, {
@@ -144,7 +144,7 @@ export function runProcess(executable, argv, { cwd, signal, onOutput, onStderr }
     signal?.addEventListener('abort', abort, { once: true })
     if (signal?.aborted) abort()
     child.stdout.setEncoding('utf8').on('data', chunk => {
-      stdout = (stdout + chunk).slice(-24_000)
+      stdout = fullOutput ? stdout + chunk : (stdout + chunk).slice(-24_000)
       onOutput?.(chunk)
     })
     child.stderr.setEncoding('utf8').on('data', chunk => {

@@ -4,14 +4,14 @@
 
 插件把 [My-Likes/zhs](https://github.com/My-Likes/zhs/tree/feat/listening-practice) 的后端能力包装成 DSH 工具，并补上了两件实战中真正卡住人的事：
 
-- **转写不可用时能兜底** —— 云端语音接口被限流时，自动切到本地 faster-whisper。
+- **转写不可用时能兜底** —— 云端语音接口被限流时，可另行调用 `zhs_listening_transcribe` 使用本地 faster-whisper。
 - **答案对错能闭环** —— 平台没有「提交前看答案」的接口，但会逐题判分。插件读判分、定位错题、用排除法收敛到满分。
 
 ## 功能一览
 
 | 能力 | 工具 | 说明 |
 | --- | --- | --- |
-| 登录 | `zhs_login` | 扫码登录，二维码直接显示在对话里 |
+| 登录 | `zhs_login` | 扫码登录，立即返回二维码图片路径 |
 | 验证码 | `zhs_captcha` | 开启滑块自动过码，避免提交频繁被拦 |
 | 刷课 | `zhs_play` | 知到 / Hike / AI 课程，支持倍速、时长限制、选学资源 |
 | 做作业 | `zhs_homework` | 自动答题，可按阈值重做 |
@@ -44,7 +44,7 @@ npx -y @deepseek-ai/dsh@0.2.2-rc.5 plugin --profile web add github:My-Likes/dsh-
 zhs_login()
 ```
 
-它会生成二维码并返回图片路径，用知到 APP 扫码确认即可。整个流程都在对话里完成，不需要打开终端。
+二维码生成后工具立即返回 `qrImagePath`。用知到 APP 扫码确认，再调用 `zhs_listening_status()` 查看 `login.status`。只有收到 `ok` 才表示本次登录已保存。首次登录会创建运行目录和缺失的默认配置。
 
 也可以手动在终端登录：
 
@@ -110,7 +110,7 @@ zhs_fetch({ type: "course" })
 
 > 帮我把这门课的视频刷完，1.5 倍速
 
-> 这门课的作业帮我做一下，先不要提交
+> 列出这门课的待办作业，先不要开始作答
 
 > 导出这门课的题库缓存
 
@@ -124,15 +124,17 @@ zhs_fetch({ type: "course" })
 
 ## 哪些操作会改动平台数据
 
-只有三处，且都会弹审批：
+下列操作会先申请审批。拒绝后不会启动任务。
 
-| 操作 | 触发条件 | 风险 |
-| --- | --- | --- |
-| 作业提交与重做 | `zhs_homework` 传 `allowSubmit: true` | 会按阈值反复重做 |
-| 交卷 | `zhs_exam` 传 `allowSubmit: true` | **不可撤销** |
-| 写入草稿 | `zhs_listening_run` 传 `mode: "draft"` | 会写进作业草稿 |
+| 工具 | 审批范围 |
+| --- | --- |
+| `zhs_homework` | 仅 `allowSubmit: true` 可启动。后端会尝试提交，还可能重置已有成绩、重做多份作业 |
+| `zhs_exam` | 可能开考并保存答案。仅 `allowSubmit: true` 会交卷，交卷不可撤销 |
+| `zhs_play` | 上报学习进度 |
+| `zhs_paper` | `save` 写入草稿，`redo` 和 `submit` 还会重置或提交 |
+| `zhs_listening_run` | `mode: "draft"` 写入草稿 |
 
-其余工具都是只读或本地操作。`zhs_play` 会上报学习进度，但不改分数。
+**普通作业后端没有只读模式。** `maxSubmit: 0` 表示不额外限制重做次数。只需要预览听力作业时，请使用 `zhs_listening_run` 的 `preview` 模式。播放、作业和考试必须指定一个目标范围，不能只传速度、阈值或类型。
 
 参数校验集中在 `lib/tasks.js`，命令一律用 argv 数组传给子进程、不经过 shell，所以 `;`、`|`、反引号都不会被解释成命令。
 
@@ -283,7 +285,7 @@ zhs_captcha({ action: "disable" })
 zhs_paper({ action: "dump", name: "第一章单元测试", download: true })
 ```
 
-产物是 `questions.json` 加音频文件。**材料音频藏在父题的 `listenData`**，不在 `questionDatas` —— 这一点最容易漏，漏了就只有问题录音、没有短文。
+产物是 `questions.json` 加音频文件。通过 `media[].file` 查找本地文件，同一地址只下载一次。同名作业需用 `course`（课程 ID）或 `examId`（作业 ID）区分。**材料音频藏在父题的 `listenData`**，不在 `questionDatas` —— 这一点最容易漏，漏了就只有问题录音、没有短文。
 
 ### 复用旧答案
 
@@ -301,7 +303,7 @@ zhs_paper({ action: "reuse", answers: "old.json", papers: "papers.json", out: "r
 zhs_paper({ action: "save", name: "第三章单元测试", answers: "reuse.json", submit: true })
 ```
 
-有题没匹配上时**不会提交**，避免交一份残缺的卷子。要改已提交的卷子先加 `redo: true`。
+`save` 按名称精确匹配，省略名称时处理答案文件里的全部作业。单独保存草稿可以只提供部分题目。重置或提交要求整卷答案齐全，匹配失败时停止。已写入的草稿和成功执行的重置无法自动回滚。该完整性检查仅适用于 `zhs_paper`，`zhs_homework` 由独立后端执行。
 
 ### 也可以直接跑脚本
 
@@ -449,9 +451,10 @@ config:
 
 ```sh
 npm test
+npm run test:py
 ```
 
-18 项测试，覆盖插件注册、参数校验、任务取消、草稿审批，以及选项归一化、复合题编号、判分汇总、排除法、答案校验、命令注入防护。
+两组测试分别覆盖插件入口和 Python 脚本。登录、审批和平台操作使用模拟数据，无需真实账号。
 
 ## 许可
 

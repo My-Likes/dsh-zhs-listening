@@ -9,6 +9,7 @@ exports/
 asr/
 .zhs/
 zhs-qr*.png
+login-qr.png
 
 # 模型与音频
 *.wav

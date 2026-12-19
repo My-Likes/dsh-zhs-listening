@@ -39,8 +39,8 @@ def find_ffmpeg(explicit: str) -> str:
 
 def to_wav(ffmpeg: str, source: Path) -> Path:
     """转成 16kHz 单声道 WAV，已存在则复用。"""
-    target = source.with_suffix(".16k.wav")
-    if target.exists() and target.stat().st_size > 1000:
+    target = source.with_name(source.name + ".16k.wav")
+    if target.exists() and target.stat().st_size > 1000 and target.stat().st_mtime >= source.stat().st_mtime:
         return target
     result = subprocess.run(
         [ffmpeg, "-y", "-i", str(source), "-ar", "16000", "-ac", "1", str(target)],

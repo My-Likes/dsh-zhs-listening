@@ -7,31 +7,29 @@
 | 工具 | 对应后端 | 写平台数据 | 需要审批 | 说明 |
 | --- | --- | --- | --- | --- |
 | `zhs_listening_status` | — | 否 | 否 | 环境与登录自检 |
-| `zhs_login` | `login` | 否 | 否 | 扫码登录，二维码显示在对话里 |
-| `zhs_play` | `play` | 上报进度 | 否 | 刷视频 |
-| `zhs_homework` | `homework` | 视参数 | 视参数 | 自动做作业 |
-| `zhs_exam` | `exam` | 视参数 | 视参数 | 课程考试 |
+| `zhs_login` | `login` | 否 | 否 | 扫码登录，立即返回二维码图片路径 |
+| `zhs_play` | `play` | 上报进度 | 是 | 刷视频 |
+| `zhs_homework` | `homework` | 提交或重做 | 是 | 自动做作业 |
+| `zhs_exam` | `exam` | 开考、保存或交卷 | 是 | 课程考试 |
 | `zhs_fetch` | `fetch` | 否 | 否 | 拉课程 / 作业列表 |
 | `zhs_cache` | `cache` | 否 | 否 | 题库缓存导入导出 |
 | `zhs_captcha` | — | 否 | 否 | 验证码自动过码配置 |
-| `zhs_paper` | — | 仅 save 的 submit/redo | 同左 | 作业流水线 dump / save / reuse |
+| `zhs_paper` | — | save | save | 作业流水线 dump / save / reuse |
 | `zhs_listening_run` | `listen` | 仅 draft | 仅 draft | 听力作业读题 / 预览 / 暂存 |
 | `zhs_listening_check` | — | 否 | 否 | 读逐题判分 |
 | `zhs_listening_transcribe` | — | 否 | 否 | 本地 Whisper 兜底转写 |
 
 ## 权限边界
 
-**只有三处会真正改动平台数据，且都需要审批：**
+以下操作一律需要审批。
 
-| 操作 | 触发条件 | 为什么需要审批 |
-| --- | --- | --- |
-| 作业提交与重做 | `zhs_homework` 的 `allowSubmit: true` | 会按阈值反复重做并提交 |
-| 交卷 | `zhs_exam` 的 `allowSubmit: true` | 交卷不可撤销 |
-| 写草稿 | `zhs_listening_run` 的 `mode: "draft"` | 会写入作业草稿 |
-
-`zhs_play` 会上报学习进度但不改分数，按普通任务处理。
-
-其余工具（`fetch`、`cache`、`check`、`transcribe`、`status`）都是只读或本地操作，不弹审批。
+| 工具 | 影响 |
+| --- | --- |
+| `zhs_homework` | 仅允许 `allowSubmit: true`，可能重置已有成绩并多次提交 |
+| `zhs_exam` | 可能开考并保存答案，开启 `allowSubmit` 还会直接交卷 |
+| `zhs_play` | 上报学习进度 |
+| `zhs_paper` 的 `save` | 写入草稿，按参数重置或提交 |
+| `zhs_listening_run` 的 `draft` | 写入草稿 |
 
 审批被拒时统一返回 `{ status: "not-approved" }`，不会启动任务。
 
@@ -39,31 +37,13 @@
 
 ### zhs_login
 
-扫码登录。
+二维码生成后，`zhs_login()` 立即返回 `status: "qr"` 和 `qrImagePath`。在手机上扫码确认后查看 `zhs_listening_status().login`。可设置 `timeoutSeconds`，从第一张二维码生成起等待 30 至 600 秒，默认 180 秒。Cookie 和指纹仅在本地处理。
 
-| 参数 | 类型 | 说明 |
-| --- | --- | --- |
-| `timeoutSeconds` | `integer` | 等待扫码的秒数，默认 180 |
-
-返回二维码图片路径和事件流：
-
-```
-zhs_login()
-→ {
-    status: "ok",
-    qrImagePath: "C:/Users/xxx/.dsh/zhs-listening/login-qr.png",
-    events: [
-      { event: "qr", path: "..." },
-      { event: "scanned" },
-      { event: "ok" }
-    ]
-  }
-```
-
-状态含义：
-
-| status | 含义 |
+| login.status | 含义 |
 | --- | --- |
+| `starting` | 正在准备登录 |
+| `qr` | 当前二维码已就绪 |
+| `scanned` | 已扫码，待确认 |
 | `ok` | 登录成功，cookie 已保存 |
 | `expired` | 二维码过期，重新调用即可 |
 | `timeout` | 等待超时，或已扫码但未确认 |
@@ -107,15 +87,15 @@ zhs_play({ courses: [1000009084], speed: 1.5 })
 | `noAi` | `boolean` | 不用 AI 模型（随机作答） |
 | `noQuestionBank` | `boolean` | 不查题库 |
 | `threshold` | `integer` | 满分阈值百分比 0-100 |
-| `maxSubmit` | `integer` | 最大提交次数 |
+| `maxSubmit` | `integer` | 后端重做上限，0 不额外限制重做次数 |
 | `allowSubmit` | `boolean` | 允许提交与重做（**需审批**） |
 | `proxy` | `string` | 代理地址 |
 
 ```
-zhs_homework({ url: "https://onlineexamh5new.zhihuishu.com/stuExamWeb.html#/webExamList/dohomework/..." })
+zhs_homework({ allowSubmit: true, url: "https://onlineexamh5new.zhihuishu.com/stuExamWeb.html#/webExamList/dohomework/..." })
 ```
 
-默认只答不提交。加 `allowSubmit: true` 才会按阈值重做并提交。
+不提供 `allowSubmit: true` 时会在启动前报错。仅预览听力请使用 `zhs_listening_run`。
 
 ### zhs_exam
 
@@ -131,7 +111,7 @@ zhs_homework({ url: "https://onlineexamh5new.zhihuishu.com/stuExamWeb.html#/webE
 | `allowSubmit` | `boolean` | 答题后交卷（**需审批，不可撤销**） |
 | `proxy` | `string` | 代理地址 |
 
-**默认不交卷。** 确认答案无误后再加 `allowSubmit: true`。
+**默认不交卷。** 仍可能开考、计时和保存答案。`courses` 指定知到课程，AI 考试须同时指定 `aiCourse` 和 `aiClass`，也可以单独使用考试链接。
 
 ### zhs_fetch
 
@@ -223,13 +203,17 @@ zhs_listening_check({
 | 参数 | 类型 | 说明 |
 | --- | --- | --- |
 | `action` | `dump` \| `save` \| `reuse` | 操作类型 |
-| `name` | `string` | dump/save 时的作业名 |
+| `name` | `string` | dump/save 时精确匹配的作业名，save 省略时处理整个文件 |
+| `course` | `integer` | dump/save 限定课程 ID |
+| `examId` | `string` | dump/save 限定作业 ID，需同时提供 name |
 | `answers` | `string` | save/reuse 的答案 JSON 路径 |
 | `papers` | `string` | reuse 的题目 JSON 路径 |
-| `out` | `string` | 输出目录或文件；reuse 未指定时默认写到运行目录 `exports/reuse-<时间戳>.json` |
+| `out` | `string` | 输出目录或文件；reuse 未指定时默认写到运行目录 `exports/reuse-<UUID>.json` |
 | `download` | `boolean` | dump 时是否下载音频 |
 | `submit` | `boolean` | save 时是否提交（需审批） |
 | `redo` | `boolean` | save 前是否先重置（需审批） |
+
+同名作业无法唯一定位时停止。提交和重置前会核对整份试卷，单独写入草稿可以只提供部分题目。保存失败时停止，之前写入的内容仍可能保留。
 
 `reuse` 的结果写入文件而不打印整份答案 JSON，避免答案全文进入模型上下文。
 返回结果会带上 `out` 路径。
@@ -260,7 +244,7 @@ zhs_listening_check({
 
 ## 参数校验
 
-所有参数在 `lib/tasks.js` 集中校验：
+播放、作业、考试三种工具必须指定一个目标范围。可用非空课程列表、单个链接或完整的 AI 课程和班级组合。
 
 | 参数 | 规则 |
 | --- | --- |
@@ -268,7 +252,7 @@ zhs_listening_check({
 | `speed` | 1 到 2 |
 | `threshold` | 0 到 100 的整数 |
 | `limit` / `maxSubmit` | 非负整数 |
-| `url` | 必须是 http(s) 链接，拒绝换行和制表符 |
+| `url` | 课程链接使用 zhihuishu.com 或其子域名，拒绝空白字符 |
 | `type` | 必须在允许的枚举内 |
 
 命令一律用 argv 数组传给子进程，不经过 shell，所以 `;`、`|`、反引号都不会被解释。

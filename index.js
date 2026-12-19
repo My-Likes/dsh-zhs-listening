@@ -1,8 +1,12 @@
+import { randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp } from 'node:fs/promises'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { backendArgs, backendDependencyArgs, listeningArgs, readConfig, runListening, runProcess, status } from './runner.js'
 import { compactCheckResult } from './lib/grade.js'
 import { debugFilter } from './lib/logs.js'
+import { runLogin } from './lib/login.js'
 import { parseAnswer, verifyAnswer } from './lib/answer.js'
 import { toWav, transcribeWavs } from './lib/local-asr.js'
 import {
@@ -11,9 +15,12 @@ import {
   examArgs,
   fetchArgs,
   homeworkArgs,
-  needsApproval,
   playArgs,
+  positiveInt,
+  targetLabel,
 } from './lib/tasks.js'
+
+const scripts = fileURLToPath(new URL('./scripts/', import.meta.url))
 
 export const name = 'dsh-zhs-listening'
 export const inject = ['tools', 'jobs', 'approval']
@@ -42,6 +49,7 @@ const output = {
 export function apply(ctx, rawConfig = {}) {
   const config = readConfig(rawConfig)
   let running = null
+  let login = null
 
   ctx.effect(() => () => running?.abort(), 'zhs-process')
 
@@ -106,23 +114,32 @@ export function apply(ctx, rawConfig = {}) {
     parameters: { type: 'object', properties: {}, additionalProperties: false },
     output,
     async execute() {
-      return { ...(await status(config)), busy: Boolean(running) }
+      return { ...(await status(config)), busy: Boolean(running), login }
     },
   })
 
   ctx.tools.register({
     name: TOOL.login,
-    description: '扫码登录知到：返回二维码图片路径和事件流（qr/scanned/ok）。登录态过期后重新调用即可。',
+    description: '扫码登录知到。二维码生成后立即返回图片路径，扫码后用 zhs_listening_status 查看 login 状态。',
     parameters: {
       type: 'object',
       properties: {
-        timeoutSeconds: { type: 'integer', description: '等待扫码的秒数，默认 180' },
+        timeoutSeconds: { type: 'integer', minimum: 30, maximum: 600, description: '等待扫码的秒数，默认 180' },
       },
       additionalProperties: false,
     },
     output,
     async execute(args) {
-      return runLogin(config, { timeoutSeconds: args.timeoutSeconds ?? 180 })
+      if (running) throw new Error('已有知到任务在运行。请等待结束后再开始。')
+      const controller = new AbortController()
+      const { ready, done } = runLogin(config, args.timeoutSeconds ?? 180, controller.signal, state => {
+        login = state
+      })
+      running = controller
+      done.finally(() => {
+        if (running === controller) running = null
+      })
+      return ready
     },
   })
 
@@ -191,10 +208,13 @@ export function apply(ctx, rawConfig = {}) {
     },
     output,
     async execute(args) {
+      if (!args.files?.length) throw new Error('请提供音频文件。')
+      const root = join(config.asrDir, 'wav')
+      await mkdir(root, { recursive: true })
+      const dir = await mkdtemp(join(root, 'batch-'))
       const wavs = []
-      for (const file of args.files ?? []) {
-        const base = String(file).replace(/\.[^.]+$/u, '')
-        wavs.push(await toWav(config, config.ffmpegPath, file, `${base}.16k.wav`))
+      for (const file of args.files) {
+        wavs.push(await toWav(config, config.ffmpegPath, file, join(dir, wavs.length + '.16k.wav')))
       }
       const texts = await transcribeWavs(config, wavs, { model: args.model || config.asrModel })
       return { wavs, texts }
@@ -205,7 +225,7 @@ export function apply(ctx, rawConfig = {}) {
 
   ctx.tools.register({
     name: TOOL.play,
-    description: '刷知到/Hike/AI 课程视频。用 courses、url 或 aiCourse+aiClass 指定课程。返回 jobId。',
+    description: '播放知到/Hike/AI 课程视频并上报进度，需审批。用 courses、url 或 aiCourse+aiClass 指定课程。返回 jobId。',
     parameters: {
       type: 'object',
       properties: {
@@ -228,6 +248,7 @@ export function apply(ctx, rawConfig = {}) {
         argv: backendArgs(config.backend, ...playArgs(args)),
         label: '知到刷课',
         kind: 'zhs-play',
+        approvalReason: targetLabel(args) + ' 将上报学习进度。',
       })
     },
   })
@@ -236,7 +257,7 @@ export function apply(ctx, rawConfig = {}) {
 
   ctx.tools.register({
     name: TOOL.homework,
-    description: '自动做知到/AI 作业。默认只答不提交；allowSubmit 为 true 才按阈值重做提交（需审批）。',
+    description: '知到/AI 作业会提交并可能重做。必须传 allowSubmit: true 并通过审批。听力预览请用 zhs_listening_run。',
     parameters: {
       type: 'object',
       properties: {
@@ -248,8 +269,8 @@ export function apply(ctx, rawConfig = {}) {
         noAi: { type: 'boolean', description: '不使用 AI 模型（随机作答）' },
         noQuestionBank: { type: 'boolean', description: '不查询题库' },
         threshold: { type: 'integer', description: '满分阈值百分比 0-100' },
-        maxSubmit: { type: 'integer', description: '最大提交次数' },
-        allowSubmit: { type: 'boolean', description: '允许提交与重做（写操作，需审批）' },
+        maxSubmit: { type: 'integer', description: '后端重做上限，0 表示不额外限制重做，不能禁止提交' },
+        allowSubmit: { type: 'boolean', description: '仅 true 时允许运行，提交与重做需审批' },
         proxy: { type: 'string', description: '代理地址' },
       },
       additionalProperties: false,
@@ -261,9 +282,7 @@ export function apply(ctx, rawConfig = {}) {
         argv: backendArgs(config.backend, ...homeworkArgs(args)),
         label: '知到作业',
         kind: 'zhs-homework',
-        approvalReason: needsApproval('homework', args)
-          ? '自动答题后会按阈值重做并提交这份作业。'
-          : undefined,
+        approvalReason: targetLabel(args) + ' 的作业会提交，可能重置已有成绩并按阈值反复重做。',
       })
     },
   })
@@ -272,7 +291,7 @@ export function apply(ctx, rawConfig = {}) {
 
   ctx.tools.register({
     name: TOOL.exam,
-    description: '知到/AI 课程考试。默认只答不交卷；allowSubmit 为 true 才交卷（需审批，不可撤销）。',
+    description: '考试需审批，可能开考并保存答案。仅 allowSubmit 为 true 时交卷，交卷不可撤销。',
     parameters: {
       type: 'object',
       properties: {
@@ -296,7 +315,8 @@ export function apply(ctx, rawConfig = {}) {
         argv: backendArgs(config.backend, ...argv),
         label: '知到考试',
         kind: 'zhs-exam',
-        approvalReason: needsApproval('exam', args) ? '答题后会直接交卷，交卷不可撤销。' : undefined,
+        approvalReason: targetLabel(args) + ' 可能开考并保存答案。' +
+          (args.allowSubmit === true ? '答题后将直接交卷，交卷不可撤销。' : '本次不交卷。'),
       })
     },
   })
@@ -318,8 +338,7 @@ export function apply(ctx, rawConfig = {}) {
     },
     output,
     async execute(args) {
-      const script = new URL('./scripts/enable_captcha.py', import.meta.url).pathname
-      const local = script.replace(/^\/(?=[A-Za-z]:)/u, '')
+      const local = join(scripts, 'enable_captcha.py')
       const argv = ['run', '--python', '3.13', '--no-project', 'python', local,
         '--workdir', config.dataDir]
       if (args.action === 'disable') {
@@ -347,11 +366,13 @@ export function apply(ctx, rawConfig = {}) {
 
   ctx.tools.register({
     name: TOOL.paper,
-    description: '作业流水线：dump 导出题目与音频；save 按选项文本保存并可选提交；reuse 复用旧答案。',
+    description: '作业流水线：dump 导出题目与音频；save 经审批后按选项文本保存并可选提交；reuse 复用旧答案。',
     parameters: {
       type: 'object',
       properties: {
         action: { type: 'string', enum: ['dump', 'save', 'reuse'], description: '操作类型' },
+        course: { type: 'integer', description: 'dump/save 限定课程 ID' },
+        examId: { type: 'string', description: 'dump/save 限定作业 ID，需同时指定 name' },
         name: { type: 'string', description: 'dump/save 时的作业名，如 第三章单元测试' },
         answers: { type: 'string', description: 'save/reuse 的答案 JSON 路径' },
         papers: { type: 'string', description: 'reuse 的题目 JSON 路径' },
@@ -365,36 +386,44 @@ export function apply(ctx, rawConfig = {}) {
     },
     output,
     async execute(args, exec) {
-      const scripts = new URL('./scripts/', import.meta.url).pathname.replace(/^\/(?=[A-Za-z]:)/u, '')
+      const scope = []
+      if (args.course !== undefined) scope.push('--course', String(positiveInt(args.course, 'course')))
+      if (args.examId !== undefined) {
+        if (!args.examId.trim() || !args.name?.trim()) throw new Error('指定 examId 时请同时提供作业名。')
+        scope.push('--exam-id', args.examId)
+      }
       const py = (name, extra) => ['run', '--python', '3.13', '--no-project',
         ...backendDependencyArgs(config.backend), '--with', 'httpx', '--with', 'opencv-python-headless', '--with', 'numpy',
         'python', join(scripts, name), ...extra]
 
       let argv
       let out = args.out
+      if (args.name !== undefined && !args.name.trim()) throw new Error('作业名称不能为空。')
       if (args.action === 'dump') {
         if (!args.name) throw new Error('dump 需要 name。')
-        argv = py('dump_paper.py', ['--name', args.name, ...(args.out ? ['--out', args.out] : []),
+        argv = py('dump_paper.py', ['--name', args.name, ...scope, ...(args.out ? ['--out', args.out] : []),
           ...(args.download ? ['--download'] : [])])
       } else if (args.action === 'save') {
         if (!args.answers) throw new Error('save 需要 answers 路径。')
-        argv = py('save_answers.py', ['--answers', args.answers,
+        argv = py('save_answers.py', ['--answers', args.answers, ...scope,
           ...(args.name ? ['--only', args.name] : []),
           ...(args.submit ? ['--submit'] : []), ...(args.redo ? ['--redo'] : [])])
       } else {
         if (!args.answers || !args.papers) throw new Error('reuse 需要 answers 与 papers。')
         // 结果写到文件，不把整份答案 JSON 打到 stdout（那会进模型上下文）
-        out = args.out || join(config.dataDir, 'exports', `reuse-${Date.now()}.json`)
+        out = args.out || join(config.dataDir, 'exports', `reuse-${randomUUID()}.json`)
         argv = py('reuse_answers.py', ['--answers', args.answers, '--papers', args.papers, '--out', out])
       }
 
-      const writes = args.action === 'save' && (args.submit || args.redo)
+      const scopeLabel = [args.course && '课程 ' + args.course, args.name || '文件中的全部作业', args.examId]
+        .filter(Boolean).join(' / ')
+      const actions = [args.redo && '重置', '写入答案', args.submit && '提交'].filter(Boolean).join('、')
       const started = await startJob({
         exec,
         argv,
         label: `作业流水线 ${args.action}`,
         kind: 'zhs-paper',
-        approvalReason: writes ? '会重置或提交作业，影响平台成绩。' : undefined,
+        approvalReason: args.action === 'save' ? scopeLabel + ' 将执行以下操作：' + actions + '。' : undefined,
       })
       return out ? { ...started, out } : started
     },
@@ -454,86 +483,10 @@ export function apply(ctx, rawConfig = {}) {
   })
 }
 
-/** 跑扫码登录脚本，逐行读 JSON 事件，把二维码路径和进度返回给宿主。 */
-async function runLogin(config, { timeoutSeconds }) {
-  const script = new URL('./scripts/login_qr.py', import.meta.url).pathname
-  const local = script.replace(/^\/(?=[A-Za-z]:)/u, '')
-  const imagePath = join(config.qrImageDir, 'login-qr.png')
-  // 后端包必须显式安装：脚本要 import zhs，而 uv run --no-project 的隔离环境里没有它。
-  const argv = [
-    'run', '--python', '3.13', '--no-project',
-    ...backendDependencyArgs(config.backend),
-    '--with', 'pillow',
-    'python', local, '--image-path', imagePath, '--workdir', config.dataDir,
-    '--timeout', String(timeoutSeconds),
-  ]
-
-  const events = []
-  const result = await runProcess(config.uvPath, argv, {
-    cwd: config.dataDir,
-    signal: AbortSignal.timeout((timeoutSeconds + 60) * 1000),
-    onOutput(chunk) {
-      for (const line of String(chunk).split(/\r?\n/u)) {
-        const text = line.trim()
-        if (!text.startsWith('{')) continue
-        try {
-          events.push(JSON.parse(text))
-        } catch {
-          // 忽略非 JSON 行
-        }
-      }
-    },
-  })
-
-  const last = events[events.length - 1] ?? {}
-  const qrEvent = events.find(e => e.event === 'qr')
-  const base = {
-    qrImagePath: qrEvent?.path ?? imagePath,
-    events,
-  }
-
-  if (last.event === 'ok') {
-    const out = { status: 'ok', detail: '登录成功，cookie 已保存。', ...base }
-    // 顺手把设备指纹写进 captcha 配置，省掉手动采集 fp 的步骤
-    if (last.fp) {
-      const script = new URL('./scripts/enable_captcha.py', import.meta.url).pathname
-      const local = script.replace(/^\/(?=[A-Za-z]:)/u, '')
-      const applied = await runProcess(config.uvPath, [
-        'run', '--python', '3.13', '--no-project', 'python', local,
-        '--workdir', config.dataDir, '--fp', last.fp,
-      ], { cwd: config.dataDir, signal: AbortSignal.timeout(120_000) }).catch(() => null)
-      try {
-        out.captcha = JSON.parse(applied?.stdout ?? '{}')
-      } catch {
-        out.captcha = { status: 'skipped' }
-      }
-    }
-    return out
-  }
-  if (last.event === 'scanned') {
-    return { status: 'timeout', detail: '已扫码但未确认，请重新扫码。', ...base }
-  }
-  if (last.event === 'expired') {
-    return { status: 'expired', detail: '二维码已过期，请重新调用本工具。', ...base }
-  }
-  if (last.event === 'timeout') {
-    return { status: 'timeout', detail: `等待扫码超过 ${timeoutSeconds} 秒。`, ...base }
-  }
-  if (last.event === 'error') {
-    return { status: 'error', detail: last.detail ?? '登录失败。', ...base }
-  }
-  return {
-    status: 'error',
-    detail: '登录脚本未返回结果，请检查运行目录和依赖。',
-    stderr: result.stderr.slice(-600),
-    ...base,
-  }
-}
-
 /** 跑判分核对脚本，整理成重做计划。 */
-async function runCheck(config, url, tried) {
-  const script = new URL('./scripts/check_homework.py', import.meta.url).pathname
-  const local = script.replace(/^\/(?=[A-Za-z]:)/u, '')
+async function runCheck(config, url, tried, verbose = false) {
+  const local = join(scripts, 'check_homework.py')
+  await mkdir(config.dataDir, { recursive: true, mode: 0o700 })
   const argv = [
     'run', '--python', '3.13', '--no-project',
     ...backendDependencyArgs(config.backend),
@@ -542,6 +495,7 @@ async function runCheck(config, url, tried) {
   const result = await runProcess(config.uvPath, argv, {
     cwd: config.dataDir,
     signal: AbortSignal.timeout(config.timeoutSeconds * 1000),
+    fullOutput: true,
   })
   let payload
   try {
@@ -550,7 +504,6 @@ async function runCheck(config, url, tried) {
     return {
       status: 'error',
       detail: '核对脚本未返回可解析的 JSON，请确认已登录且依赖可安装。',
-      raw: result.stdout.slice(-800),
       diagnostic: result.diagnostic,
     }
   }

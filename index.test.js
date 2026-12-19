@@ -113,3 +113,54 @@ test('publishes session-owned jobs and requires DSH approval for a draft', async
   assert.ok(argv.includes(draft.exportDirectory))
   assert.ok(!argv.includes('--submit'))
 })
+
+test('平台写操作须先明确范围并通过审批，拒绝时不启动 job', async () => {
+  const tools = new Map()
+  const reasons = []
+  let started = 0
+  let decision = 'rejected'
+  apply({
+    tools: { register: t => tools.set(t.name, t) },
+    effect() {},
+    approval: { request({ reason }) { reasons.push(reason); return decision } },
+    jobs: { start() { return ++started } },
+  })
+  const exec = { agent: { id: 'test' }, callId: 'test', signal: new AbortController().signal }
+  const call = (name, args) => tools.get(name).execute(args, exec)
+  for (const args of [{ courses: [1] }, { courses: [1], allowSubmit: false }, { threshold: 85, allowSubmit: true }]) {
+    await assert.rejects(call('zhs_homework', args))
+  }
+  assert.equal(reasons.length, 0)
+  for (const [name, args, expected] of [
+    ['zhs_homework', { courses: [123], allowSubmit: true }, /123.*提交/],
+    ['zhs_play', { courses: [1] }, /进度/],
+    ['zhs_exam', { courses: [1] }, /不交卷/],
+    ['zhs_exam', { courses: [1], allowSubmit: true }, /不可撤销/],
+    ['zhs_paper', { action: 'save', answers: 'a.json' }, /写入答案/],
+    ['zhs_paper', { action: 'save', answers: 'a.json', name: '单测', redo: true, submit: true }, /单测.*重置.*提交/],
+  ]) {
+    assert.equal((await call(name, args)).status, 'not-approved')
+    assert.match(reasons.at(-1), expected)
+  }
+  assert.equal(started, 0)
+  decision = 'allowed-once'
+  assert.equal((await call('zhs_homework', { courses: [123], allowSubmit: true })).status, 'started')
+  assert.equal(started, 1)
+})
+
+test('判分入口完整解析长 JSON，并且仅在 verbose 时附上所有题目', async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), '知到 测试-'))
+  t.after(() => rm(dataDir, { recursive: true, force: true }))
+  const tools = new Map()
+  apply({ tools: { register: t => tools.set(t.name, t) }, effect() {} }, { dataDir, uvPath: process.execPath })
+  await writeFile(join(dataDir, 'run'), `
+    const questions = [{ label:'1', full:1, got:1, correct:true, options:['a'.repeat(60000)] }]
+    console.log(JSON.stringify({status:'ok',total:1,got:1,questions}))
+  `)
+  const check = tools.get('zhs_listening_check').execute
+  const compact = await check({ url: SAMPLE })
+  assert.equal(compact.perfect, true)
+  assert.equal(compact.questions, undefined)
+  const verbose = await check({ url: SAMPLE, verbose: true })
+  assert.equal(verbose.questions[0].options[0].length, 60000)
+})

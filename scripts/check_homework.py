@@ -15,7 +15,7 @@ from urllib.parse import unquote, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from zhs_common import fetch_paper, find_paper, open_session, read_grades  # noqa: E402
+from zhs_common import find_paper, open_session, read_grades  # noqa: E402
 
 HOST = "onlineexamh5new.zhihuishu.com"
 
@@ -66,6 +66,8 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", default="", help="作业答题页链接")
     parser.add_argument("--name", default="", help="作业名称（与 --url 二选一）")
+    parser.add_argument("--course", type=int)
+    parser.add_argument("--exam-id", default="")
     args = parser.parse_args()
 
     if not args.url and not args.name:
@@ -92,15 +94,15 @@ def main() -> int:
             })()
             school = params["school_id"]
         else:
-            item, course = find_paper(session, config, args.name)
-            school = "5901"
+            item, course = find_paper(session, config, args.name, args.course, args.exam_id)
+            school = session.exam_get_login_school_info()
 
         detail = session.homework_look(
             recruit_id=str(course.recruit_id), student_exam_id=item.id,
             exam_id=item.exam_id, school_id=school, course_id=int(course.course_id),
         )
         base = (detail.get("rt") or {}).get("examBase") or {}
-        grades = read_grades(session, item, course, base)
+        grades = read_grades(session, item, course, base, school)
         remaining = remaining_redos(session, config, course, item.exam_id, item)
     except Exception as exc:
         print(json.dumps({"status": "error", "detail": f"读取判分失败: {exc}"}, ensure_ascii=False))
