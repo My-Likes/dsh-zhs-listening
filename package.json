@@ -21,7 +21,7 @@
     }
   },
   "scripts": {
-    "test": "node --test index.test.js lib/lib.test.js lib/tasks.test.js lib/login.test.js lib/captcha.test.js",
+    "test": "node --test index.test.js lib/lib.test.js lib/tasks.test.js lib/login.test.js lib/captcha.test.js lib/transcript.test.js",
     "test:py": "uv run --python 3.13 --no-project --with pytest python -m pytest scripts -q"
   },
   "license": "MIT",

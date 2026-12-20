@@ -283,6 +283,10 @@ uv run --python 3.13 --no-project --with opencv-python-headless --with numpy ...
 zhs_captcha({ action: "disable" })
 ```
 
+## 本地转写诊断
+
+`zhs_listening_transcribe` 会保留每段的时长与正文，并在 `warnings` 里列出空正文、时长缺失、词密度异常和已观察到的可疑片段。警告只表示需要核对，不代表题目不可解或内容已证实错误。需要重新检查时，先看具体音频，不要重复调用模型或把正文套到另一道题上。诊断不改变转写正文，也不会自动保存答案。
+
 ## 作业流水线
 
 `zhs_paper` 把「导出 → 转写 → 作答 → 判分 → 重做」串起来，换账号或批量处理时最省事。
