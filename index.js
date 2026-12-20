@@ -305,6 +305,7 @@ export function apply(ctx, rawConfig = {}) {
       properties: {
         ...targetProperties('考试链接'),
         noQuestionBank: { type: 'boolean', description: '不查询题库' },
+        materialCache: { type: 'string', description: '可选：已核对的材料转写JSON，按父题文件名匹配' },
         allowSubmit: { type: 'boolean' },
         proxy: { type: 'string' },
       },
